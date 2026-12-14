@@ -173,6 +173,9 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
   transition: background-color 180ms ease, color 180ms ease;
 }
 .cue.past { color: var(--text-2); }
+/* Like a native app: controls are not selectable, the reading text and form fields are. */
+body { user-select: none; }
+.reader, input, textarea, .tr-pop { user-select: text; }
 .reader ::selection { background: #e3a84b4d; color: #fff6e6; } /* warm, matching the palette, not the default blue */
 .cue.now { background: var(--accent-soft); color: #fff6e6; box-shadow: inset 0 -2px 0 var(--accent); }
 @media (hover: hover) and (pointer: fine) {
@@ -252,6 +255,22 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 .check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
 .sub-field { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
 
+/* Right-click menu: opens from the cursor, so it grows from its top-left corner. */
+.ctx {
+  position: absolute; z-index: 5; min-width: 200px; padding: 4px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--line-strong); box-shadow: 0 10px 32px #000a;
+  display: flex; flex-direction: column; transform-origin: top left;
+  opacity: 1; scale: 1; transition: opacity 120ms var(--out), scale 120ms var(--out);
+}
+@starting-style { .ctx { opacity: 0; scale: 0.96; } }
+.ctx button {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px;
+  min-height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none;
+  color: var(--text); font: 14px var(--ui); text-align: left; cursor: pointer;
+}
+.ctx button:hover, .ctx button:focus-visible { background: var(--accent-soft); outline: none; }
+.ctx kbd { font: 11.5px var(--ui); color: var(--text-3); background: none; border: 0; padding: 0; }
+
 /* ---------- dialogs ---------- */
 dialog {
   width: min(460px, 100vw - 32px); padding: 24px; border: 1px solid var(--line-strong); border-radius: 14px;
@@ -326,5 +345,5 @@ kbd { font: 12px var(--ui); padding: 1px 6px; border: 1px solid var(--line-stron
   .play svg, #mute svg { transition: opacity 120ms ease; scale: 1 !important; filter: none !important; }
   .bar-track.indeterminate .bar-fill { animation: none; width: 100%; opacity: 0.5; }
   .bar-fill { transition: none; }
-  .toast, .follow, dialog, .chapters, .tr-pop, .tr-trigger { translate: none !important; scale: 1 !important; }
+  .toast, .follow, dialog, .chapters, .tr-pop, .tr-trigger, .ctx { translate: none !important; scale: 1 !important; }
 }

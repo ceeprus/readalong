@@ -502,6 +502,19 @@ def translate():
     return _translations[key]
 
 
+@app.post("/api/search")
+def web_search():
+    """Open a Google search for the selected words in the default browser. The URL is built here,
+    so the page can never make the app open an arbitrary address."""
+    import urllib.parse
+    import webbrowser
+    text = " ".join(str(body().get("text", "")).split())[:300]
+    if not text:
+        bottle.abort(400, "Nothing selected to search for.")
+    webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote(text))
+    return {"ok": True}
+
+
 @app.post("/api/pick-folder")
 def pick_folder():
     if window is None:

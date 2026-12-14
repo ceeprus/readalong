@@ -97,6 +97,7 @@ def main():
     _, url = server.start()
     window = webview.create_window(
         "Readalong", url, width=1180, height=800, min_size=(720, 520), background_color="#16140f",
+        text_select=True,  # pywebview blocks all selection by default; app.css allows it only in the reading text
     )
     server.window = window
     window.events.shown += lambda: set_icon(window)  # the native form exists only from here

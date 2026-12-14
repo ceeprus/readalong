@@ -374,7 +374,7 @@ async function loadChapter(i, t = 0, play = true) {
 async function loadText(i) {
   const reader = $("#reader");
   S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null;
-  $("#tr-pop").hidden = true; $("#tr-trigger").hidden = true; // the text they pointed at is gone
+  $("#tr-pop").hidden = true; $("#tr-trigger").hidden = true; $("#ctx").hidden = true; // the text they pointed at is gone
   $("#follow").hidden = true;
   let data = { cues: null };
   try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) { toast(e.message, "error"); }
@@ -665,6 +665,7 @@ let seekTimer = null;
 reader.addEventListener("click", (e) => {
   if (isNarrow() && chaptersOpen()) return setChaptersOpen(false); // tap outside closes the drawer
   if (!$("#tr-pop").hidden) return closeTranslate(); // a click outside the popup closes it
+  if (swallowClick) { swallowClick = false; return; }
   clearTimeout(seekTimer);
   const span = e.target.closest(".cue");
   // A double-click selects a word to translate, so its first click must not jump the audio:
@@ -770,6 +771,121 @@ function translateSelectionOrLine() {
   if (span) openTranslate(span.textContent, span.getBoundingClientRect());
 }
 
+// ---------- right-click menu ----------
+const ctx = $("#ctx");
+let ctxSpan = null; // the line the menu was opened on, for "Play from here"
+
+// Select the word under a point, using Intl.Segmenter so non-Latin text splits correctly.
+function selectWordAt(x, y) {
+  const pos = document.caretPositionFromPoint?.(x, y);
+  const node = pos ? pos.offsetNode : document.caretRangeFromPoint?.(x, y)?.startContainer;
+  const offset = pos ? pos.offset : document.caretRangeFromPoint?.(x, y)?.startOffset;
+  if (!node || node.nodeType !== Node.TEXT_NODE || !reader.contains(node)) return false;
+  const seg = new Intl.Segmenter(undefined, { granularity: "word" });
+  for (const s of seg.segment(node.data)) {
+    if (s.isWordLike && offset >= s.index && offset <= s.index + s.segment.length) {
+      const r = document.createRange();
+      r.setStart(node, s.index); r.setEnd(node, s.index + s.segment.length);
+      getSelection().removeAllRanges(); getSelection().addRange(r);
+      return true;
+    }
+  }
+  return false;
+}
+
+function insideSelection(x, y) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !sel.toString().trim()) return false;
+  return [...sel.getRangeAt(0).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+}
+
+function openCtx(x, y) {
+  closeTranslate();
+  trTrigger.hidden = true;
+  const has = !!readerSelection();
+  ctx.querySelector('[data-act="copy"]').hidden = !has;
+  ctx.querySelector('[data-act="search"]').hidden = !has;
+  ctx.querySelector('[data-act="translate"]').firstChild.textContent = has ? "Translate" : "Translate this line";
+  ctx.querySelector('[data-act="play"]').hidden = !ctxSpan;
+  ctx.hidden = false;
+  const wrap = $(".reader-wrap").getBoundingClientRect();
+  const left = Math.min(x - wrap.left, wrap.width - ctx.offsetWidth - 8);
+  const top = Math.min(y - wrap.top, wrap.height - ctx.offsetHeight - 8);
+  ctx.style.left = Math.max(8, left) + "px";
+  ctx.style.top = Math.max(8, top) + "px";
+  ctx.style.transformOrigin = `${left < x - wrap.left ? "right" : "left"} ${top < y - wrap.top ? "bottom" : "top"}`;
+  ctx.querySelector("button:not([hidden])").focus();
+}
+function closeCtx(refocus = true) {
+  if (ctx.hidden) return;
+  ctx.hidden = true;
+  if (refocus) reader.focus({ preventScroll: true });
+}
+
+reader.addEventListener("contextmenu", (e) => {
+  e.preventDefault(); // the reading text gets its own menu instead of the browser's
+  clearTimeout(seekTimer);
+  ctxSpan = e.target.closest(".cue");
+  if (!insideSelection(e.clientX, e.clientY)) {
+    getSelection().removeAllRanges();
+    if (ctxSpan) selectWordAt(e.clientX, e.clientY); // right-click on a word selects it, like a word processor
+  }
+  if (!ctxSpan && !readerSelection()) return; // empty space: nothing to act on
+  stopFollowing(); // don't scroll the text away from the menu
+  openCtx(e.clientX, e.clientY);
+});
+
+ctx.addEventListener("click", async (e) => {
+  const act = e.target.closest("[data-act]")?.dataset.act;
+  if (!act) return;
+  const sel = readerSelection();
+  closeCtx(false);
+  if (act === "translate") {
+    if (sel) openTranslate(sel.text, sel.rect);
+    else if (ctxSpan) openTranslate(ctxSpan.textContent, ctxSpan.getBoundingClientRect());
+  } else if (act === "play" && ctxSpan) {
+    getSelection().removeAllRanges();
+    audio.currentTime = S.cues[+ctxSpan.dataset.i].s;
+    resumeFollowing();
+    audio.play().catch(() => {});
+  } else if (act === "copy" && sel) {
+    try { await navigator.clipboard.writeText(sel.text); toast("Copied"); } catch { toast("Couldn't copy", "error"); }
+  } else if (act === "search" && sel) {
+    api("/search", { method: "POST", body: { text: sel.text } }).catch((er) => toast(er.message, "error"));
+  }
+  if (act !== "translate") reader.focus({ preventScroll: true });
+});
+
+// ARIA menu keys: arrows move, Home/End jump, Esc and Tab close.
+ctx.addEventListener("keydown", (e) => {
+  const items = [...ctx.querySelectorAll("button:not([hidden])")];
+  const i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeCtx(); }
+  e.stopPropagation(); // the player's own shortcuts must not fire while the menu is open
+});
+let swallowClick = false; // the click that closes the menu must not also jump the audio
+document.addEventListener("mousedown", (e) => {
+  if (!ctx.hidden && !ctx.contains(e.target)) { swallowClick = reader.contains(e.target); closeCtx(false); }
+});
+reader.addEventListener("scroll", () => closeCtx(false), { passive: true });
+window.addEventListener("resize", () => closeCtx(false));
+
+// Keyboard: Shift+F10 or the Menu key opens the menu on the selection, or on the line being read.
+function openCtxFromKeyboard() {
+  const sel = readerSelection();
+  const span = sel ? null : S.spans[S.now];
+  ctxSpan = sel ? getSelection().anchorNode?.parentElement?.closest(".cue") : span;
+  const r = sel ? sel.rect : span?.getBoundingClientRect();
+  if (!r) return;
+  stopFollowing();
+  openCtx(r.left, r.bottom + 4);
+}
+
 reader.addEventListener("mouseup", () => setTimeout(showTrigger, 0)); // after the selection settles
 reader.addEventListener("keyup", (e) => { if (e.shiftKey) showTrigger(); });
 document.addEventListener("selectionchange", () => { if (!getSelection().toString()) trTrigger.hidden = true; });
@@ -832,6 +948,7 @@ for (const d of document.querySelectorAll("dialog")) d.addEventListener("click",
 
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
+  if (!$("#player").hidden && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) { e.preventDefault(); openCtxFromKeyboard(); return; }
   if (e.ctrlKey || e.altKey || e.metaKey) return; // leave browser and system shortcuts alone
   if (e.key === "?" && !e.target.matches("input[type=text], select, textarea")) { e.preventDefault(); $("#keys").showModal(); return; }
   const typing = e.target.matches("input[type=text], select, textarea");
