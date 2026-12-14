@@ -76,7 +76,7 @@ Highlights stay with the book. Highlights with a note get a dotted underline; ri
 
 **Stats.** The chart button in the library shows how long you listened today, this week and overall, and about how much is left of each book at your speed.
 
-Press `?` at any time to see every keyboard shortcut.
+Press `,` or `.` to step to the previous or next line. Press `?` at any time to see every keyboard shortcut.
 
 ## 6. Settings
 

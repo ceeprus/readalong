@@ -80,6 +80,7 @@ New to it? Read the [step-by-step tutorial](docs/TUTORIAL.md).
 | `M` | Mute or unmute |
 | `-` `+`, `Ctrl` + wheel | Smaller or larger text |
 | `F` | Jump back to the current line |
+| `,` `.` | Previous or next line |
 | `T` | Translate the selection, or the line being read |
 | `H` / `N` | Highlight the selection / highlight it with a note |
 | `B` | Bookmark this spot |

@@ -179,6 +179,7 @@ function progressBar(j) {
 }
 
 function renderLibrary() {
+  $("#lib-loading").hidden = true;
   const list = $("#books");
   const focused = document.activeElement?.dataset?.focusKey;
   list.replaceChildren();
@@ -505,7 +506,11 @@ async function loadText(i) {
   $("#tr-pop").hidden = true; $("#ctx").hidden = true; // the text they pointed at is gone
   $("#follow").hidden = true;
   let data = { cues: null };
-  try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) { toast(e.message, "error"); }
+  reader.replaceChildren(el("p", { class: "loading-line", role: "status" }, "Loading the text…"));
+  try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) {
+    if (i === S.ch) reader.replaceChildren(el("p", { class: "loading-line", role: "alert" }, "Couldn't load this chapter's text: " + e.message));
+    return;
+  }
   if (i !== S.ch) return; // user moved on while loading
   if (!data.cues || !data.cues.length) return renderNoText();
   S.cues = data.cues;
@@ -1050,6 +1055,8 @@ function openMenu(items, x, y, { returnFocus = reader, focusFirst = true, narrow
       tabindex: "-1", class: it.danger ? "danger" : null, onclick: () => { closeCtx(false); it.run(); } },
     mark, el("span", {}, it.label), it.kbd ? el("kbd", {}, it.kbd) : null);
   }));
+  // a menu never runs off the window: it gets the room on the side it opens toward, and scrolls past that
+  ctx.style.maxHeight = Math.max(160, (y > innerHeight / 2 ? y : innerHeight - y) - 8) + "px";
   ctx.hidden = false;
   const w = ctx.offsetWidth, h = ctx.offsetHeight;
   const left = Math.max(8, Math.min(x, innerWidth - w - 8));
@@ -1693,6 +1700,14 @@ document.addEventListener("keydown", (e) => {
     case "m": case "M": toggleMute(); break;
     case "t": case "T": translateSelectionOrLine(); break;
     case "b": case "B": addBookmark(); break;
+    case ",": case ".": { // previous / next line: the keyboard way to "click a line"
+      if (!S.cues.length) return;
+      const n = Math.max(0, Math.min(S.cues.length - 1, (S.now < 0 ? 0 : S.now) + (e.key === "." ? 1 : -1)));
+      audio.currentTime = S.cues[n].s;
+      resumeFollowing();
+      syncText(true);
+      break;
+    }
     case "h": case "H": case "n": case "N": {
       const sel = readerSelection();
       if (!sel) return;
@@ -1733,4 +1748,8 @@ window.addEventListener("beforeunload", () => savePosition(true));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSoon(); });
 
 // ---------- start ----------
-loadLibrary().then(poll).catch((e) => { $("#empty").hidden = false; toast("Couldn't load the library: " + e.message, "error", 10000); });
+loadLibrary().then(poll).catch((e) => {
+  const msg = $("#lib-loading");
+  msg.textContent = "Couldn't open your library: " + e.message + ". Close Readalong and open it again; if it keeps happening, Settings > Problems has the log.";
+  msg.setAttribute("role", "alert");
+});
