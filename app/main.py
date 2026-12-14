@@ -129,8 +129,34 @@ def bind(window):
     window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
 
 
+def wait_for_old_copy():
+    """After an update the new copy starts while the old one closes: wait for it (up to 20 s)."""
+    if "--wait-pid" not in sys.argv:
+        return
+    try:
+        pid = int(sys.argv[sys.argv.index("--wait-pid") + 1])
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if h:
+            k32.WaitForSingleObject(h, 20000)
+            k32.CloseHandle(h)
+    except (ValueError, IndexError, OSError):
+        pass
+
+
+def restart(window):
+    """Start a fresh copy (it waits for this one), then close this window."""
+    import os
+    import subprocess
+    exe = Path(sys.executable).with_name("pythonw.exe")
+    subprocess.Popen([str(exe if exe.exists() else sys.executable), str(Path(__file__).resolve()), "--wait-pid", str(os.getpid())],
+                     creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    window.destroy()
+
+
 def main():
     quiet_console()
+    wait_for_old_copy()
     if not single_instance():
         return
     crash_logging()
@@ -145,6 +171,11 @@ def main():
         text_select=True,  # pywebview blocks all selection by default; app.css allows it only in the reading text
     )
     server.window = window
+    server.restart_hook = lambda: restart(window)
+    import threading
+    t = threading.Timer(15, server.auto_update)  # after start-up, so it never slows the window down
+    t.daemon = True  # closing the window must not wait for it
+    t.start()
     # Set before the window first appears, so Python's icon never flashes on the taskbar.
     window.events.before_show += lambda: set_icon(window)
     window.events.loaded += lambda: watch_webview(window)

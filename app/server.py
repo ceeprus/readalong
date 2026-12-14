@@ -16,6 +16,8 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 import bottle
 
 import transcribe as tr
+import updater
+from version import VERSION
 
 WEB = Path(__file__).parent / "web"
 DATA = Path(os.environ.get("APPDATA", Path.home())) / "Readalong"
@@ -75,7 +77,8 @@ def _default_state():
                          "translate": False, "translate_to": "en", "translate_fallback": "tr",
                          "theme": "warm", "auto_translate": False, "autoplay": True, "focus": True,
                          "font": "serif", "covers": True, "line_height": 1.7, "para_space": 1.15, "width": 34,
-                         "justify": False, "hyphens": False}}
+                         "justify": False, "hyphens": False, "auto_update": True},
+            "last_update_check": 0}
 
 
 def load_state():
@@ -653,7 +656,7 @@ def cancel_job():
 
 @app.get("/api/jobs")
 def job_status():
-    return {**jobs.snapshot(), "version": lib_version}
+    return {**jobs.snapshot(), "version": lib_version, "update": dict(update)}
 
 
 @app.post("/api/settings")
@@ -674,7 +677,7 @@ def settings():
             s["theme"] = data["theme"]
         if data.get("font") in ("serif", "sans"):
             s["font"] = data["font"]
-        for key in ("auto_translate", "autoplay", "focus", "covers", "justify", "hyphens"):
+        for key in ("auto_translate", "autoplay", "focus", "covers", "justify", "hyphens", "auto_update"):
             if isinstance(data.get(key), bool):
                 s[key] = data[key]
         for key, lo, hi in (("line_height", 1.2, 2.4), ("para_space", 0.4, 2.5), ("width", 24, 60)):
@@ -772,6 +775,74 @@ def translate_batch():
         log("translate batch: " + repr(e))
         bottle.abort(502, "Couldn't reach Google Translate. Check the internet connection.")
     return {"translations": out, "to": target}
+
+
+# ---------- updates ----------
+update = {"state": "idle", "current": VERSION}  # idle / checking / current / available / installing / ready / error
+restart_hook = None  # set by main.py: restarts the app into the new version
+
+
+def check_update():
+    update.update(state="checking")
+    try:
+        info = updater.check()
+        update.update(state="available" if info["newer"] else "current", latest=info["latest"], notes=info["notes"], url=info["url"])
+    except Exception as e:
+        update.update(state="error", message="Couldn't check for updates. " + str(e)[:150])
+    with lock:
+        state["last_update_check"] = time.time()
+        save_state()
+    return dict(update)
+
+
+def install_update():
+    if update.get("state") != "available":
+        return
+    if jobs.thread is not None:  # never swap the engine under a running transcription
+        update.update(state="error", message="Making text is running. The update waits until it's done.")
+        return
+    update.update(state="installing")
+    try:
+        how = updater.apply(update["latest"], update["url"], DATA / "update-backup" / VERSION)
+        log(f"updated {VERSION} -> {update['latest']} ({how})", problem=False)
+        update.update(state="ready")
+    except Exception as e:
+        log("update: " + traceback.format_exc())
+        update.update(state="error", message="The update didn't install: " + str(e)[:200])
+
+
+def auto_update():
+    """At start, once a day: check, and install when that setting is on."""
+    with lock:
+        due = state["settings"].get("auto_update", True) and time.time() - state.get("last_update_check", 0) > 20 * 3600
+    if due and check_update().get("state") == "available":
+        install_update()
+
+
+@app.get("/api/update")
+def get_update():
+    return dict(update)
+
+
+@app.post("/api/update/check")
+def post_update_check():
+    return check_update()
+
+
+@app.post("/api/update/install")
+def post_update_install():
+    if update.get("state") != "available":
+        check_update()
+    threading.Thread(target=install_update, daemon=True).start()
+    return dict(update, state="installing" if update.get("state") == "available" else update.get("state"))
+
+
+@app.post("/api/restart")
+def post_restart():
+    if not restart_hook:
+        bottle.abort(400, "Close Readalong and open it again to finish the update.")
+    threading.Timer(0.3, restart_hook).start()  # answer the page first
+    return {"ok": True}
 
 
 @app.post("/api/search")

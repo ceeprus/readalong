@@ -100,10 +100,14 @@ function updateChapterBar() {
 const coverUrl = (bid, i) => `/api/books/${bid}/cover/${i}?t=${encodeURIComponent(TOKEN)}`;
 const prettyName = (stem) => stem.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
 
-function toast(msg, kind = "info", ms = 4500) {
-  const t = el("div", { class: "toast " + kind }, msg);
+function toast(msg, kind = "info", ms = 4500, action = null) {
+  const close = () => { t.classList.add("leaving"); setTimeout(() => t.remove(), 220); };
+  const t = el("div", { class: "toast " + kind }, el("span", {}, msg),
+    action ? el("span", { class: "toast-actions" },
+      el("button", { class: "btn primary small-btn", onclick: () => { close(); action.run(); } }, action.label),
+      el("button", { class: "btn ghost small-btn", onclick: close }, "Later")) : null);
   $("#toasts").append(t);
-  setTimeout(() => { t.classList.add("leaving"); setTimeout(() => t.remove(), 220); }, ms);
+  if (!action) setTimeout(close, ms);
 }
 
 function confirmBox(title, text, yes) {
@@ -323,6 +327,48 @@ async function cancelJob(id) {
   catch (e) { toast(e.message, "error"); }
 }
 
+// ---------- updates ----------
+let updateToldFor = "";
+function updateLine(u) {
+  if (!u) return "";
+  return {
+    checking: "Checking for updates…",
+    current: `Readalong ${u.current} is up to date.`,
+    available: `Version ${u.latest} is available (you have ${u.current}).`,
+    installing: `Installing version ${u.latest}…`,
+    ready: `Version ${u.latest} is installed. Restart Readalong to use it.`,
+    error: u.message || "Couldn't check for updates.",
+  }[u.state] || `Readalong ${u.current}`;
+}
+function showUpdate(u) {
+  S.update = u;
+  if ($("#settings").open) renderUpdate();
+  if (u?.state === "ready" && updateToldFor !== u.latest) {
+    updateToldFor = u.latest;
+    toast(`Readalong ${u.latest} is installed.`, "info", 0, { label: "Restart now", run: restartApp });
+  }
+}
+function renderUpdate() {
+  const u = S.update || {};
+  $("#update-line").textContent = updateLine(u) || "";
+  const b = $("#update-btn");
+  b.textContent = u.state === "available" ? "Install now" : u.state === "ready" ? "Restart now" : "Check for updates";
+  b.disabled = u.state === "checking" || u.state === "installing";
+}
+async function restartApp() {
+  savePosition(true);
+  try { await api("/restart", { method: "POST" }); } catch (e) { toast(e.message, "error"); }
+}
+async function updateButton() {
+  const u = S.update || {};
+  try {
+    if (u.state === "ready") return restartApp();
+    S.update = await api(u.state === "available" ? "/update/install" : "/update/check", { method: "POST" });
+  } catch (e) { S.update = { ...u, state: "error", message: e.message }; }
+  renderUpdate();
+  pollSoon();
+}
+
 // ---------- job polling ----------
 let pollTimer = null;
 let lastJobKey = "";
@@ -334,6 +380,7 @@ async function poll() {
     const changedShape = key !== lastJobKey;
     lastJobKey = key;
     S.job = j;
+    showUpdate(j.update);
     if (j.version !== S.version) {
       await loadLibrary();
       if (S.book) await refreshBook();
@@ -1411,6 +1458,8 @@ $("#open-settings").addEventListener("click", () => {
   $("#autoplay").checked = S.settings.autoplay !== false;
   $("#focus").checked = S.settings.focus !== false;
   $("#covers").checked = S.settings.covers !== false;
+  $("#auto-update").checked = S.settings.auto_update !== false;
+  renderUpdate();
   $("#justify").checked = !!S.settings.justify;
   $("#hyphens").checked = !!S.settings.hyphens;
   for (const r of document.querySelectorAll('input[name="theme"]')) r.checked = r.value === (S.settings.theme || "warm");
@@ -1441,6 +1490,8 @@ for (const [id, key] of [["#line-height", "line_height"], ["#para-space", "para_
 $("#reset-look").addEventListener("click", () => saveLook({ text_size: 20, line_height: 1.7, para_space: 1.15, width: 34, justify: false, hyphens: false, font: "serif", focus: true }));
 $("#auto-translate").addEventListener("change", (e) => saveSetting({ auto_translate: e.target.checked }));
 $("#autoplay").addEventListener("change", (e) => saveSetting({ autoplay: e.target.checked }));
+$("#update-btn").addEventListener("click", updateButton);
+$("#auto-update").addEventListener("change", (e) => saveSetting({ auto_update: e.target.checked }));
 $("#open-log").addEventListener("click", () => api("/reveal-log", { method: "POST" }).catch((er) => toast(er.message, "error")));
 $("#translate-to").addEventListener("change", (e) => saveSetting({ translate_to: e.target.value }));
 $("#translate-fallback").addEventListener("change", (e) => saveSetting({ translate_fallback: e.target.value }));

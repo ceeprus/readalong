@@ -363,6 +363,7 @@ kbd { font: 12px var(--ui); padding: 1px 6px; border: 1px solid var(--line-stron
 .toast.error { border-color: #e2735f80; }
 .toast.leaving { opacity: 0; translate: 0 6px; transition-duration: 200ms; }
 @starting-style { .toast { opacity: 0; translate: 0 10px; } }
+.toast-actions { display: flex; gap: 6px; margin-top: 10px; justify-content: flex-end; }
 
 /* ---------- view switch ---------- */
 .view.entering { animation: enter 220ms var(--out); }

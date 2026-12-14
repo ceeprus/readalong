@@ -8,14 +8,14 @@ You don't need the book's text. Readalong listens to the audio with Whisper, a s
 
 - Works with MP3, M4A, M4B, AAC, FLAC, OGG, OPUS and WAV.
 - Runs on your NVIDIA graphics card in batches: about 2 minutes of audio per second, so a 24-hour book takes about 15 minutes. Without an NVIDIA card it uses the CPU, which is much slower but still works.
-- Everything stays on your PC. After the one-time model download, nothing goes online.
+- Everything stays on your PC. After the one-time model download, nothing goes online except a daily update check, and translation if you turn it on.
 - The text is saved as an `.srt` file next to each chapter, so mpv, VLC and other players can show it too.
 
 ## Install
 
 Windows 10 or 11.
 
-1. Download this repository (green **Code** button, then **Download ZIP**) and unzip it somewhere permanent, for example `C:\Apps\readalong`.
+1. Download the latest release ([Releases](https://github.com/ceeprus/readalong/releases/latest), **Source code (zip)**) and unzip it somewhere permanent, for example `C:\Apps\readalong`.
 2. Double-click **`install.bat`**.
 3. Answer the desktop shortcut question. The installer:
    - finds Python 3.10 to 3.12 (or offers to install 3.11 with winget),
@@ -25,7 +25,7 @@ Windows 10 or 11.
 
 It downloads about 300 MB, or about 1.3 GB with an NVIDIA card. The first time you make text, the speech model downloads once (1.6 GB).
 
-To update, download the new version over the old folder and run `install.bat` again. If something is damaged (for example the GPU libraries), run `install.bat -Repair` from a command prompt in that folder. It reinstalls every package.
+Readalong updates itself. Once a day it checks for a new release, installs it in the background and offers to restart. Only Readalong's own files are replaced: the environment, your library, positions, notes and audiobooks stay where they are. Turn this off, or check by hand, under **Settings > Updates**. If something is damaged (for example the GPU libraries), run `install.bat -Repair` from a command prompt in that folder. It reinstalls every package.
 
 To remove it, close Readalong and run `uninstall.bat`. That removes the shortcuts and the environment. Your audiobooks and their text are never touched.
 

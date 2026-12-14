@@ -84,6 +84,7 @@ Click the gear icon in the library.
 - **Language of the audiobooks:** leave it on *Detect automatically* unless the text comes out in the wrong language. Then pick the language and make the text again (see below).
 - **Play the next chapter when one ends:** on by default.
 - **Translation:** on or off, whether selecting translates straight away, the language to translate into (85 languages), and the language to use instead when the text is already in that one. For example, *English* with *Turkish* as the fallback translates Turkish books into English and English books into Turkish.
+- **Updates:** Readalong checks for a new version once a day and installs it in the background, then offers to restart. It replaces only its own files; your books, text, notes and settings stay. You can turn this off or check by hand.
 - **Problems:** how many problems were logged since the app started, and a button that opens the log folder. Send `log.txt` (and `crash.txt` if there is one) along with a bug report.
 - **Keyboard shortcuts:** the button at the bottom lists them all (or press `?`).
 
