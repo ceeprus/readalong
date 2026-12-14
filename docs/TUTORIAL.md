@@ -66,7 +66,13 @@ When a chapter ends, the next one starts. Your place is saved every few seconds,
 
 Highlights stay with the book. Highlights with a note get a dotted underline; right-click one to read, edit or remove the note. Playback pauses while a translation is open and carries on when you close it (`Esc` or click outside). The first time, Readalong asks before turning translation on, because it sends the words you chose to Google Translate. Nothing else leaves your computer. If you'd rather translate straight away when you select, turn on **Translate as soon as I select text** in Settings.
 
-**Chapters.** The list on the left shows a thin bar for how much of each chapter you've heard. Right-click a chapter to mark it as listened (or not), or to mark everything before it. The button next to the back arrow hides or shows the list. `Ctrl` + mouse wheel changes the text size.
+**The side panel** has four tabs. **Chapters** lists every chapter with its length and title (taken from the audio file's tags), a thin bar for how much you've heard, and the book's cover picture. Right-click a chapter to mark it as listened (or not), mark everything before it, or reset its progress. **Notes** lists your highlights and notes, **Bookmarks** your bookmarks (press `B`, or the bookmark button at the top right, to add one), and **Search** finds a word anywhere in the book; click any of them to jump there. The button next to the back arrow hides or shows the panel. `Ctrl` + mouse wheel changes the text size.
+
+**Sleep timer.** The moon button at the top stops playback after 10 to 90 minutes, or at the end of the chapter. The sound fades out over the last 10 seconds.
+
+**Translating the whole chapter.** The globe button at the top puts a translation under every paragraph, a few paragraphs at a time, so you can read both side by side. Click it again to hide it.
+
+**Stats.** The chart button in the library shows how long you listened today, this week and overall, and about how much is left of each book at your speed.
 
 Press `?` at any time to see every keyboard shortcut.
 
@@ -74,7 +80,7 @@ Press `?` at any time to see every keyboard shortcut.
 
 Click the gear icon in the library.
 
-- **Look:** four themes (warm, gray and purple, black for AMOLED screens, light), the text size with a preview, a book or clean font, and whether paragraphs you're not reading are dimmed.
+- **Look:** four themes (warm, gray and purple, black for AMOLED screens, light), the text size with a preview, a book or clean font, line spacing, paragraph spacing, text width, justified text, hyphenation, whether paragraphs you're not reading are dimmed, and whether cover pictures show. **Reset the look** puts them back.
 - **Language of the audiobooks:** leave it on *Detect automatically* unless the text comes out in the wrong language. Then pick the language and make the text again (see below).
 - **Play the next chapter when one ends:** on by default.
 - **Translation:** on or off, whether selecting translates straight away, the language to translate into (85 languages), and the language to use instead when the text is already in that one. For example, *English* with *Turkish* as the fallback translates Turkish books into English and English books into Turkish.

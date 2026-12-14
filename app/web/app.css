@@ -198,14 +198,19 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 .reader-wrap { flex: 1; position: relative; min-width: 0; }
 .reader {
   height: 100%; overflow-y: auto; outline: none;
-  padding: 40px max(28px, calc((100% - 34em) / 2)) 45vh; /* about 65 characters a line */
-  font: var(--text-size)/1.7 var(--read);
+  padding: 40px max(28px, calc((100% - var(--measure, 34em)) / 2)) 45vh; /* 34em is about 65 characters a line */
+  font: var(--text-size)/var(--line-height, 1.7) var(--read);
   color: var(--text);
   /* soften lines cut off at the top edge while scrolling */
   mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
 }
 .reader h2 { font: 600 13px/1.4 var(--ui); letter-spacing: 0.02em; color: var(--text-3); margin-bottom: 1.4em; }
-.reader p { margin: 0 0 1.15em; }
+.reader p { margin: 0 0 var(--para-space, 1.15em); }
+.reader.justify p { text-align: justify; }
+.reader.hyphens p { hyphens: auto; }
+/* chapter translation: under each paragraph, quieter, never selected with the text */
+.reader p.tr-para { margin-top: calc(var(--para-space, 1.15em) * -0.55); font-size: 0.86em; font-style: italic; color: var(--text-2); user-select: none;
+  border-left: 2px solid var(--accent-soft); padding-left: 0.8em; }
 /* Focus: while something is being read, other paragraphs step back so the eye has one place to go.
    text-3 still reads at 5.4:1, so reading ahead stays easy. */
 .reader.focus-mode:has(p.active) p:not(.active) .cue:not(.now) { color: var(--text-3); }
@@ -424,6 +429,70 @@ dialog section h3.gap { margin-top: 22px; }
 }
 #note textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .danger-text { color: var(--danger) !important; margin-right: auto; }
+
+
+/* ---------- round 4 ---------- */
+/* side panel tabs */
+.tabs { display: flex; gap: 2px; margin: 0 0 8px; padding: 0 2px 6px; border-bottom: 1px solid var(--line); position: sticky; top: -10px; background: var(--bg); z-index: 1; }
+.tabs [role="tab"] {
+  flex: 1; min-height: 34px; padding: 0 4px; border: 0; border-radius: var(--r-sm); background: none;
+  color: var(--text-3); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+}
+.tabs [role="tab"][aria-selected="true"] { color: var(--text); background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) { .tabs [role="tab"]:hover:not([aria-selected="true"]) { color: var(--text-2); background: var(--tint); } }
+.side-list { list-style: none; margin: 0; padding: 0; }
+.side-list li { display: flex; align-items: flex-start; gap: 2px; border-radius: var(--r-sm); }
+.side-go {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; text-align: left;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--text-2); font: inherit; font-size: 13.5px; cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) { .side-go:hover { background: var(--tint); color: var(--text); } }
+.side-head { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.side-body { font-family: var(--read); line-height: 1.4; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.side-body mark { background: var(--select); color: inherit; border-radius: 2px; }
+.side-note { font-size: 12.5px; color: var(--text); padding-left: 8px; border-left: 2px solid var(--ok); }
+.side-x { width: 30px !important; min-height: 30px !important; margin-top: 6px; color: var(--text-3); opacity: 0; }
+.side-list li:hover .side-x, .side-x:focus-visible { opacity: 1; }
+.side-empty { padding: 10px; font-size: 13px; color: var(--text-3); }
+.search-form { padding: 0 2px 8px; }
+.search-form input {
+  width: 100%; min-height: 36px; padding: 0 10px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm); font: inherit; font-size: 14px;
+}
+.search-form input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* pictures */
+.book-cover { display: block; width: calc(100% - 20px); max-width: 200px; aspect-ratio: 1; object-fit: cover; margin: 4px auto 12px; border-radius: var(--r); }
+.ch-pic { width: 30px; height: 30px; flex: none; border-radius: 4px; object-fit: cover; }
+.book.with-pic { grid-template-columns: auto 1fr auto; }
+.book-pic { width: 48px; height: 48px; border-radius: 6px; object-fit: cover; grid-row: span 1; }
+.book.with-pic .book-progress, .book.with-pic .job { grid-column: 1 / -1; }
+
+/* chapter rows: tag title under the name, length on the right */
+.chapter .name small { display: block; font-size: 11.5px; font-weight: 400; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
+.chapter .ch-len { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* header tools */
+.tool { min-height: 40px; padding: 0 10px; gap: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tool:not(.on) span:empty { display: none; }
+.tool.on, #tr-chapter[aria-pressed="true"] { color: var(--accent); }
+#tr-chapter.busy svg { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+/* stats */
+#stats { width: min(560px, 100vw - 32px); }
+.stat-nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 6px 0 18px; }
+.stat { background: var(--surface-2); border-radius: var(--r); padding: 12px 14px; display: flex; flex-direction: column; }
+.stat-v { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat-k { font-size: 12.5px; color: var(--text-3); }
+.stat-chart { display: flex; align-items: flex-end; gap: 6px; height: 130px; margin-bottom: 18px; }
+.stat-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; }
+.stat-col i { width: 100%; height: var(--h); min-height: 2px; background: var(--accent); border-radius: 4px 4px 1px 1px; opacity: 0.85; }
+.stat-col span { font-size: 11px; color: var(--text-3); }
+.stat-books { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.stat-book { display: flex; justify-content: space-between; gap: 12px; color: var(--text-2); }
+.stat-book span:last-child { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; }
+.slider-row { margin-bottom: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
   .view.entering { animation: none; }

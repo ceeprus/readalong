@@ -312,6 +312,22 @@ class Hardening(Api):
         self.assertTrue(self.call("/api/log", {"message": "test"})[1]["ok"])
         self.call(f"/api/books/{bid}", method="DELETE")
 
+    def test_bookmarks_search_stats_cover(self):
+        bid = self.call("/api/books", {"path": str(self.book)})[1]["book"]["id"]
+        saved = self.call(f"/api/books/{bid}/bookmarks", {"bookmarks": [{"id": "b", "ch": 0, "t": 3.5, "text": "x"}]})[1]
+        self.assertEqual(saved["bookmarks"][0]["t"], 3.5)
+        self.assertEqual(self.call(f"/api/books/{bid}/bookmarks", {"bookmarks": [{"ch": 0, "t": "nan"}]})[0], 400)
+        found = self.call(f"/api/books/{bid}/search?q=beginning", method="GET")[1]["results"]
+        self.assertTrue(found and found[0]["ch"] == 0)
+        self.assertEqual(self.call(f"/api/books/{bid}/search?q=h", method="GET")[1]["results"], [])
+        self.assertGreaterEqual(self.call("/api/stats", {"seconds": 30})[1]["today"], 30)
+        self.assertEqual(self.call("/api/stats", {"seconds": -5})[0], 400)
+        self.assertEqual(self.call(f"/api/books/{bid}/cover/0", method="GET")[0], 404)  # test audio has no picture
+        s = self.call("/api/settings", {"line_height": 9, "width": 10, "covers": False})[1]
+        self.assertEqual((s["line_height"], s["width"], s["covers"]), (2.4, 24, False))
+        self.call("/api/settings", {"line_height": 1.7, "width": 34, "covers": True})
+        self.call(f"/api/books/{bid}", method="DELETE")
+
     def test_translate_is_off_until_turned_on(self):
         self.assertEqual(self.call("/api/translate", {"text": "hello"})[0], 403)
         s = self.call("/api/settings", {"translate_to": "xx", "translate_fallback": "tr"})[1]

@@ -76,6 +76,15 @@ function bookProgress(b) {
   if (!b.dur) return 0;
   return b.chapters.reduce((sum, c) => sum + chapterDone(b, c.i) * (c.dur || 0), 0) / b.dur;
 }
+// Back to "not started": not listened, and your place in it goes back to the start.
+async function resetChapter(i) {
+  if (S.book.position?.chapter === i || S.ch === i) {
+    if (S.ch === i) { audio.currentTime = 0; syncText(true); updateTime(); }
+    S.book.position = { chapter: i, time: 0 };
+    api(`/books/${S.book.id}/position`, { method: "POST", body: S.book.position }).catch(() => {});
+  }
+  await markRead([i], false);
+}
 async function markRead(chs, read) {
   try {
     const r = await api(`/books/${S.book.id}/read`, { method: "POST", body: { chapters: chs, read } });
@@ -88,6 +97,7 @@ function updateChapterBar() {
   const bar = $("#chapter-list")?.children[S.ch]?.querySelector(".ch-bar i");
   if (bar && S.book) bar.style.setProperty("--p", chapterDone(S.book, S.ch) * 100 + "%");
 }
+const coverUrl = (bid, i) => `/api/books/${bid}/cover/${i}?t=${encodeURIComponent(TOKEN)}`;
 const prettyName = (stem) => stem.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
 
 function toast(msg, kind = "info", ms = 4500) {
@@ -133,6 +143,7 @@ async function loadLibrary() {
   S.langs = data.langs;
   S.translateLangs = data.translate_langs;
   S.problems = data.problems;
+  S.stats = data.stats;
   applyTextSize();
   renderLibrary();
 }
@@ -216,7 +227,9 @@ function renderLibrary() {
       } }, icon("down")));
 
     const progress = bookProgress(b);
-    const row = el("li", { class: "book" + (b.exists ? "" : " missing") },
+    const pic = S.settings.covers !== false && b.cover != null && b.exists;
+    const row = el("li", { class: "book" + (b.exists ? "" : " missing") + (pic ? " with-pic" : "") },
+      pic ? el("img", { class: "book-pic", alt: "", src: coverUrl(b.id, b.cover) }) : null,
       el("div", { class: "book-main" },
         el("button", { class: "book-title", disabled: !b.exists || !total, "data-focus-key": "title-" + b.id, onclick: () => openBook(b.id) }, b.title),
         el("p", { class: "book-meta" }, meta)),
@@ -352,6 +365,9 @@ async function openBook(id, startCh, startTime) {
   const ch = startCh ?? (pos && pos.chapter < S.book.chapters.length ? pos.chapter : 0);
   const t = startTime ?? (pos && ch === pos.chapter ? pos.time : 0);
   $("#book-title").textContent = S.book.title;
+  showTab("chapters", false, false);
+  S.trChapter = false; $("#tr-chapter").setAttribute("aria-pressed", "false");
+  $("#search-input").value = ""; $("#search-list").replaceChildren();
   renderChapters();
   showView("player");
   if (matchMedia("(max-width: 860px)").matches) setChaptersOpen(false);
@@ -375,6 +391,11 @@ async function refreshBook() {
 function renderChapters() {
   const list = $("#chapter-list");
   const allReady = S.book.chapters.every((c) => c.has_text); // ticks only mean something while some are missing
+  const covers = S.settings.covers !== false;
+  const pics = covers && S.book.chapter_covers; // a picture per chapter only when they differ
+  const bc = $("#book-cover");
+  bc.hidden = !(covers && !S.book.chapter_covers && S.book.cover != null);
+  if (!bc.hidden) bc.src = coverUrl(S.book.id, S.book.cover);
   list.replaceChildren(...S.book.chapters.map((c) =>
     el("li", {}, el("button", { class: "chapter", "aria-current": c.i === S.ch ? "true" : "false",
       onclick: () => {
@@ -382,7 +403,9 @@ function renderChapters() {
         loadChapter(c.i, 0, !audio.paused);
       } },
       el("span", { class: "num" }, String(c.i + 1)),
-      el("span", { class: "name" }, prettyName(c.name)),
+      pics && c.cover ? el("img", { class: "ch-pic", alt: "", loading: "lazy", src: coverUrl(S.book.id, c.i) }) : null,
+      el("span", { class: "name" }, prettyName(c.name), c.tag ? el("small", {}, c.tag) : null),
+      el("span", { class: "ch-len" }, c.dur ? fmt(c.dur) : ""),
       allReady ? null : el("span", { class: "state", title: c.has_text ? "Has text" : "No text yet" }, c.has_text ? icon("check") : "no text"),
       el("span", { class: "ch-bar", "aria-hidden": "true" }, el("i", { style: `--p:${chapterDone(S.book, c.i) * 100}%` }))))));
   renderChapterJob();
@@ -458,6 +481,7 @@ async function loadText(i) {
   frag.append(p);
   reader.replaceChildren(frag);
   paintHighlights();
+  if (S.trChapter) translateChapter();
   quietScroll(() => { reader.scrollTop = 0; });
   syncText(true);
 }
@@ -625,6 +649,19 @@ function applyTextSize() {
   localStorage.setItem("theme", root.dataset.theme); // index.html applies it before the first paint
   $("#reader").classList.toggle("focus-mode", S.settings.focus !== false);
   $("#size-preview").style.fontSize = px + "px";
+  const st = S.settings, rs = root.style;
+  rs.setProperty("--line-height", st.line_height ?? 1.7);
+  rs.setProperty("--para-space", (st.para_space ?? 1.15) + "em");
+  rs.setProperty("--measure", (st.width ?? 34) + "em");
+  $("#reader").classList.toggle("justify", !!st.justify);
+  $("#reader").classList.toggle("hyphens", !!st.hyphens);
+  for (const [id, out, v, f] of [["#line-height", "#lh-out", st.line_height ?? 1.7, (x) => x.toFixed(1)],
+    ["#para-space", "#ps-out", st.para_space ?? 1.15, (x) => x.toFixed(1)], ["#width", "#w-out", st.width ?? 34, (x) => x + " ch"]]) {
+    const input = $(id);
+    input.value = v;
+    input.style.setProperty("--p", ((v - input.min) / (input.max - input.min)) * 100 + "%");
+    $(out).textContent = f(+v);
+  }
   document.documentElement.style.setProperty("--text-size", px + "px");
   $("#size-out").textContent = px + " px";
   $("#text-size").value = px;
@@ -698,6 +735,11 @@ audio.addEventListener("timeupdate", () => {
 audio.addEventListener("durationchange", updateTime);
 audio.addEventListener("seeked", () => syncText(true));
 audio.addEventListener("ended", () => {
+  if (sleep.chapter) { // sleep timer set to "end of this chapter"
+    sleep.chapter = false; showSleep(); savePosition(); toast("Sleep timer: paused at the end of the chapter");
+    if (S.ch < S.book.chapters.length - 1) loadChapter(S.ch + 1, 0, false);
+    return;
+  }
   if (S.ch < S.book.chapters.length - 1) loadChapter(S.ch + 1, 0, S.settings.autoplay !== false);
   else { savePosition(); toast("End of the book."); }
 });
@@ -728,6 +770,7 @@ $("#chapter-list").addEventListener("contextmenu", (e) => {
   const read = chapterRead(S.book, i);
   openMenu([
     { label: read ? "Mark as not listened" : "Mark as listened", run: () => markRead([i], !read) },
+    chapterDone(S.book, i) > 0 || (i === S.ch && audio.currentTime > 1) ? { label: "Reset progress", run: () => resetChapter(i) } : null,
     i > 0 ? { label: "Mark everything before as listened", run: () => markRead([...Array(i).keys()], true) } : null,
     { label: "Play from the start", run: () => loadChapter(i, 0, true) },
   ], e.clientX, e.clientY, { returnFocus: btn });
@@ -1043,6 +1086,7 @@ function paintHighlights() {
 }
 async function saveHighlights() {
   paintHighlights();
+  if (!$("#pane-notes").hidden) renderNotes();
   try {
     const r = await api(`/books/${S.book.id}/highlights`, { method: "POST", body: { highlights: S.book.highlights } });
     S.book.highlights = r.highlights;
@@ -1051,7 +1095,7 @@ async function saveHighlights() {
 function addHighlight(range) {
   const m = range && rangeToMark(range);
   if (!m) return null;
-  const h = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ch: S.ch, ...m,
+  const h = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ch: S.ch, ...m, s: S.cues[m.a[0]]?.s ?? 0,
     text: range.toString().replace(/\s+/g, " ").trim().slice(0, 2000), note: "", at: Date.now() / 1000 };
   S.book.highlights = [...(S.book.highlights || []), h];
   getSelection().removeAllRanges();
@@ -1113,6 +1157,236 @@ matchMedia("(max-width: 860px)").addEventListener("change", () => {
 });
 reader.addEventListener("pointerdown", (e) => { if (e.offsetX > reader.clientWidth) stopFollowing(); }); // scrollbar
 
+
+// ---------- side panel: chapters, notes, bookmarks, search ----------
+const TABS = ["chapters", "notes", "bookmarks", "search"];
+function showTab(name, focus = false, open = true) {
+  for (const t of TABS) {
+    const on = t === name, tab = $("#tab-" + t);
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+    $("#pane-" + t).hidden = !on;
+  }
+  if (name === "notes") renderNotes();
+  if (name === "bookmarks") renderBookmarks();
+  if (open && !chaptersOpen()) setChaptersOpen(true);
+  if (focus) (name === "search" ? $("#search-input") : $("#tab-" + name)).focus();
+}
+for (const t of TABS) $("#tab-" + t).addEventListener("click", () => showTab(t, t === "search"));
+$(".tabs").addEventListener("keydown", (e) => {
+  const i = TABS.findIndex((t) => $("#tab-" + t) === document.activeElement);
+  if (i < 0 || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  showTab(TABS[(i + (e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length]);
+  $("#tab-" + TABS.find((t) => !$("#pane-" + t).hidden)).focus();
+});
+
+const chapterName = (i) => prettyName(S.book.chapters[i]?.name || "");
+// Jump to a chapter and time; same chapter just seeks.
+async function goTo(ch, t) {
+  if (ch !== S.ch) await loadChapter(ch, t, !audio.paused);
+  else { audio.currentTime = t; syncText(true); updateTime(); }
+  resumeFollowing();
+  if (isNarrow()) setChaptersOpen(false);
+}
+function sideItem(head, body, onGo, onDelete, extra) {
+  return el("li", {},
+    el("button", { class: "side-go", onclick: onGo }, el("span", { class: "side-head" }, head), body ? el("span", { class: "side-body" }, body) : null, extra || null),
+    onDelete ? el("button", { class: "btn icon ghost side-x", "aria-label": "Delete", title: "Delete", onclick: onDelete }, icon("x")) : null);
+}
+function emptyItem(text) { return el("li", { class: "side-empty" }, text); }
+
+function renderNotes() {
+  const list = $("#notes-list");
+  const hs = [...(S.book?.highlights || [])].sort((x, y) => x.ch - y.ch || x.a[0] - y.a[0] || x.a[1] - y.a[1]);
+  if (!hs.length) return list.replaceChildren(emptyItem("No highlights yet. Select text and choose Highlight or Add note."));
+  list.replaceChildren(...hs.map((h) => sideItem(
+    `${chapterName(h.ch)}${h.s != null ? " · " + fmt(h.s) : ""}`, `“${h.text}”`,
+    () => goTo(h.ch, h.s ?? 0), () => removeHighlight(h),
+    h.note ? el("span", { class: "side-note" }, h.note) : null)));
+}
+function renderBookmarks() {
+  const list = $("#bookmarks-list");
+  const bs = [...(S.book?.bookmarks || [])].sort((x, y) => x.ch - y.ch || x.t - y.t);
+  if (!bs.length) return list.replaceChildren(emptyItem("No bookmarks yet. Press B, or the bookmark button at the top, to keep your spot."));
+  list.replaceChildren(...bs.map((b) => sideItem(`${chapterName(b.ch)} · ${fmt(b.t)}`, b.text, () => goTo(b.ch, b.t), () => removeBookmark(b))));
+}
+async function saveBookmarks() {
+  try {
+    const r = await api(`/books/${S.book.id}/bookmarks`, { method: "POST", body: { bookmarks: S.book.bookmarks } });
+    S.book.bookmarks = r.bookmarks;
+  } catch (e) { toast(e.message, "error"); }
+  if (!$("#pane-bookmarks").hidden) renderBookmarks();
+}
+function addBookmark() {
+  if (!S.book || !audio.src) return;
+  const b = { id: Date.now().toString(36), ch: S.ch, t: audio.currentTime || 0, text: S.spans[S.now]?.textContent || "", at: Date.now() / 1000 };
+  S.book.bookmarks = [...(S.book.bookmarks || []), b];
+  saveBookmarks();
+  toast(`Bookmarked ${chapterName(S.ch)} at ${fmt(b.t)}`);
+}
+function removeBookmark(b) {
+  S.book.bookmarks = S.book.bookmarks.filter((x) => x.id !== b.id);
+  saveBookmarks();
+}
+$("#add-bookmark").addEventListener("click", addBookmark);
+
+// Search reads the saved text of every chapter; results only list and jump, the reading text is left alone.
+let searchSeq = 0;
+async function runSearch() {
+  const q = $("#search-input").value.trim();
+  const list = $("#search-list");
+  const seq = ++searchSeq;
+  if (q.length < 2) return list.replaceChildren(q ? emptyItem("Type at least 2 letters.") : null);
+  try {
+    const r = await api(`/books/${S.book.id}/search?q=${encodeURIComponent(q)}`);
+    if (seq !== searchSeq) return;
+    if (!r.results.length) return list.replaceChildren(emptyItem(`Nothing found for “${q}”.`));
+    const low = q.toLowerCase();
+    list.replaceChildren(...r.results.map((x) => {
+      const at = x.t.toLowerCase().indexOf(low);
+      const body = at < 0 ? x.t : [x.t.slice(0, at), el("mark", {}, x.t.slice(at, at + q.length)), x.t.slice(at + q.length)];
+      return sideItem(`${chapterName(x.ch)} · ${fmt(x.s)}`, body, () => goTo(x.ch, x.s));
+    }), r.more ? emptyItem("Showing the first 300 matches.") : null);
+  } catch (e) { list.replaceChildren(emptyItem(e.message)); }
+}
+$("#search-form").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
+$("#search-input").addEventListener("input", () => { clearTimeout(runSearch.t); runSearch.t = setTimeout(runSearch, 300); });
+$("#search-input").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); e.target.value = ""; runSearch(); reader.focus(); } });
+
+// ---------- sleep timer ----------
+const sleep = { until: 0, chapter: false, fading: false, base: 1 };
+function setSleep(min, chapter = false) {
+  sleep.until = min ? Date.now() + min * 60000 : 0;
+  sleep.chapter = chapter;
+  sleep.fading = false;
+  showSleep();
+  toast(chapter ? "Stopping at the end of this chapter" : min ? `Stopping in ${min} minutes` : "Sleep timer off");
+}
+function showSleep() {
+  const left = sleep.until ? Math.max(0, sleep.until - Date.now()) : 0;
+  $("#sleep-left").textContent = sleep.chapter ? "end" : left ? Math.ceil(left / 60000) + "m" : "";
+  $("#sleep").classList.toggle("on", !!(sleep.until || sleep.chapter));
+}
+function checkSleep() {
+  if (!sleep.until || audio.paused) return;
+  const left = sleep.until - Date.now();
+  if (left <= 10000 && left > 0) { // fade out over the last 10 seconds
+    if (!sleep.fading) { sleep.fading = true; sleep.base = audio.volume; }
+    audio.volume = sleep.base * (left / 10000);
+  } else if (left <= 0) {
+    audio.pause();
+    sleep.until = 0;
+    sleep.fading = false;
+    applyVolume(); // back to the user's level for next time
+    toast("Sleep timer: paused");
+  }
+  showSleep();
+}
+setInterval(checkSleep, 1000);
+$("#sleep").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const on = sleep.until || sleep.chapter;
+  openMenu([
+    on ? { label: "Turn off", run: () => setSleep(0) } : null,
+    ...[10, 15, 30, 45, 60, 90].map((m) => ({ label: `In ${m} minutes`, run: () => setSleep(m) })),
+    { label: "At the end of this chapter", run: () => setSleep(0, true) },
+  ], r.right - 220, r.bottom + 4, { returnFocus: e.currentTarget });
+});
+
+// ---------- translate the whole chapter ----------
+S.trChapter = false;
+const trCache = new Map(); // "book:chapter" -> translations per paragraph
+async function translateChapter() {
+  const key = `${S.book.id}:${S.ch}`, ch = S.ch;
+  const paras = [...reader.querySelectorAll("p:not(.tr-para)")].filter((p) => p.querySelector(".cue")).slice(0, 400);
+  const done = trCache.get(key) || [];
+  $("#tr-chapter").classList.add("busy");
+  try {
+    for (let i = 0; i < paras.length; i += 12) {
+      if (!S.trChapter || S.ch !== ch) return; // turned off or moved on
+      const slice = paras.slice(i, i + 12);
+      if (done[i] === undefined) {
+        const r = await api("/translate-batch", { method: "POST", body: { texts: slice.map((p) => p.textContent) } });
+        r.translations.forEach((t, k) => { done[i + k] = { t, to: r.to }; });
+        trCache.set(key, done);
+      }
+      if (!S.trChapter || S.ch !== ch) return;
+      slice.forEach((p, k) => {
+        const d = done[i + k];
+        if (d && !(p.nextElementSibling?.classList.contains("tr-para"))) p.after(el("p", { class: "tr-para", lang: d.to }, d.t));
+      });
+    }
+  } catch (e) {
+    toast(e.message, "error");
+  } finally {
+    $("#tr-chapter").classList.remove("busy");
+  }
+}
+function clearChapterTranslation() { for (const p of reader.querySelectorAll(".tr-para")) p.remove(); }
+async function toggleChapterTranslation() {
+  if (!S.trChapter && !S.settings.translate) {
+    const ok = await confirmBox("Turn on translation?", "Translating the chapter sends its text to Google Translate. Nothing else leaves this computer.", "Turn on");
+    if (!ok) return;
+    try { S.settings = await api("/settings", { method: "POST", body: { translate: true } }); } catch (e) { return toast(e.message, "error"); }
+  }
+  S.trChapter = !S.trChapter;
+  $("#tr-chapter").setAttribute("aria-pressed", String(S.trChapter));
+  if (S.trChapter) translateChapter(); else clearChapterTranslation();
+}
+$("#tr-chapter").addEventListener("click", toggleChapterTranslation);
+
+// ---------- listening stats ----------
+let listened = 0, lastTick = 0;
+function countListening() {
+  const now = performance.now();
+  if (!audio.paused && lastTick) {
+    const d = (now - lastTick) / 1000;
+    if (d > 0 && d < 2) listened += d; // a seek or a sleeping PC does not count
+  }
+  lastTick = audio.paused ? 0 : now;
+  if (listened >= 30) flushListening();
+}
+function flushListening(beacon = false) {
+  if (listened < 1) return;
+  const body = { seconds: Math.round(listened) };
+  listened = 0;
+  if (beacon) navigator.sendBeacon(`/api/stats?t=${encodeURIComponent(TOKEN)}`, new Blob([JSON.stringify(body)], { type: "application/json" }));
+  else api("/stats", { method: "POST", body }).catch(() => {});
+}
+audio.addEventListener("timeupdate", countListening);
+audio.addEventListener("pause", () => { lastTick = 0; flushListening(); });
+window.addEventListener("pagehide", () => flushListening(true));
+
+async function openStats() {
+  await loadLibrary().catch(() => {});
+  const days = S.stats || {};
+  const key = (d) => d.toLocaleDateString("sv-SE"); // YYYY-MM-DD in local time, like the server
+  const today = new Date();
+  const back = (n) => { const d = new Date(today); d.setDate(d.getDate() - n); return d; };
+  const sum = (n) => Array.from({ length: n }, (_, i) => days[key(back(i))] || 0).reduce((a, b) => a + b, 0);
+  const all = Object.values(days).reduce((a, b) => a + b, 0);
+  $("#stat-nums").replaceChildren(...[["Today", sum(1)], ["Last 7 days", sum(7)], ["All time", all]].map(([k, v]) =>
+    el("div", { class: "stat" }, el("span", { class: "stat-v" }, fmtLength(v)), el("span", { class: "stat-k" }, k))));
+  const last = Array.from({ length: 14 }, (_, i) => back(13 - i));
+  const max = Math.max(60, ...last.map((d) => days[key(d)] || 0));
+  $("#stat-chart").setAttribute("aria-label", "Minutes listened per day, last 14 days");
+  $("#stat-chart").replaceChildren(...last.map((d) => {
+    const v = days[key(d)] || 0;
+    return el("div", { class: "stat-col", title: `${d.toLocaleDateString()}: ${fmtLength(v)}` },
+      el("i", { style: `--h:${(v / max) * 100}%` }), el("span", {}, d.toLocaleDateString(undefined, { weekday: "narrow" })));
+  }));
+  const speed = S.settings.speed || 1;
+  $("#stat-books").replaceChildren(...(S.lib || []).filter((b) => b.dur).map((b) => {
+    const p = bookProgress(b);
+    return el("div", { class: "stat-book" }, el("span", {}, b.title),
+      el("span", {}, p >= 0.999 ? "Finished" : `${Math.round(p * 100)}% · about ${fmtLength((b.dur * (1 - p)) / speed)} left at ${speedLabel(speed)}`));
+  }));
+  $("#stats").showModal();
+}
+$("#open-stats").addEventListener("click", openStats);
+
 $("#add-book").addEventListener("click", addBook);
 $("#add-book-empty").addEventListener("click", addBook);
 $("#show-path").addEventListener("click", showPathForm);
@@ -1136,6 +1410,9 @@ $("#open-settings").addEventListener("click", () => {
   $("#auto-translate").checked = !!S.settings.auto_translate;
   $("#autoplay").checked = S.settings.autoplay !== false;
   $("#focus").checked = S.settings.focus !== false;
+  $("#covers").checked = S.settings.covers !== false;
+  $("#justify").checked = !!S.settings.justify;
+  $("#hyphens").checked = !!S.settings.hyphens;
   for (const r of document.querySelectorAll('input[name="theme"]')) r.checked = r.value === (S.settings.theme || "warm");
   for (const r of document.querySelectorAll('input[name="font"]')) r.checked = r.value === (S.settings.font || "serif");
   $("#problems").textContent = S.problems ? `${S.problems} problem${S.problems === 1 ? "" : "s"} logged since Readalong started.` : "No problems logged since Readalong started.";
@@ -1150,6 +1427,18 @@ const saveLook = (body) => { Object.assign(S.settings, body); applyTextSize(); s
 for (const r of document.querySelectorAll('input[name="theme"]')) r.addEventListener("change", () => saveLook({ theme: r.value }));
 for (const r of document.querySelectorAll('input[name="font"]')) r.addEventListener("change", () => saveLook({ font: r.value }));
 $("#focus").addEventListener("change", (e) => saveLook({ focus: e.target.checked }));
+$("#justify").addEventListener("change", (e) => saveLook({ justify: e.target.checked }));
+$("#hyphens").addEventListener("change", (e) => saveLook({ hyphens: e.target.checked }));
+$("#covers").addEventListener("change", (e) => { saveLook({ covers: e.target.checked }); if (S.book) renderChapters(); renderLibrary(); });
+for (const [id, key] of [["#line-height", "line_height"], ["#para-space", "para_space"], ["#width", "width"]]) {
+  $(id).addEventListener("input", (e) => {
+    S.settings[key] = +e.target.value;
+    applyTextSize();
+    clearTimeout(saveLook[key]);
+    saveLook[key] = setTimeout(() => saveSetting({ [key]: +e.target.value }), 300); // save once the slider rests
+  });
+}
+$("#reset-look").addEventListener("click", () => saveLook({ text_size: 20, line_height: 1.7, para_space: 1.15, width: 34, justify: false, hyphens: false, font: "serif", focus: true }));
 $("#auto-translate").addEventListener("change", (e) => saveSetting({ auto_translate: e.target.checked }));
 $("#autoplay").addEventListener("change", (e) => saveSetting({ autoplay: e.target.checked }));
 $("#open-log").addEventListener("click", () => api("/reveal-log", { method: "POST" }).catch((er) => toast(er.message, "error")));
@@ -1170,7 +1459,7 @@ document.addEventListener("keydown", (e) => {
   if (!$("#player").hidden && (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))) { e.preventDefault(); openCtxFromKeyboard(); return; }
   if (e.ctrlKey || e.altKey || e.metaKey) return; // leave browser and system shortcuts alone
   if (e.key === "?" && !e.target.matches("input[type=text], select, textarea")) { e.preventDefault(); $("#keys").showModal(); return; }
-  const typing = e.target.matches("input[type=text], select, textarea");
+  const typing = e.target.matches("input[type=text], input[type=search], select, textarea");
   if (typing) { if (e.key === "Escape") $("#path-form").hidden = true; return; }
   if ($("#player").hidden) return;
   switch (e.key) {
@@ -1186,6 +1475,7 @@ document.addEventListener("keydown", (e) => {
     case "ArrowDown": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) - 0.05); break;
     case "m": case "M": toggleMute(); break;
     case "t": case "T": translateSelectionOrLine(); break;
+    case "b": case "B": addBookmark(); break;
     case "h": case "H": case "n": case "N": {
       const sel = readerSelection();
       if (!sel) return;

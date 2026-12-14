@@ -22,6 +22,10 @@
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5z"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
@@ -39,6 +43,7 @@
   <header class="bar">
     <h1 id="lib-title" class="sr-only">Library</h1>
     <div class="bar-actions">
+      <button class="btn icon ghost" id="open-stats" aria-label="Listening stats" title="Listening stats"><svg><use href="#i-chart"/></svg></button>
       <button class="btn icon ghost" id="open-settings" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></button>
       <button class="btn primary" id="add-book"><svg><use href="#i-plus"/></svg>Add book folder</button>
     </div>
@@ -76,12 +81,32 @@
       <h1 id="book-title"></h1>
       <p id="chapter-title" class="sub"></p>
     </div>
+    <div class="bar-actions">
+      <button class="btn ghost tool" id="sleep" aria-label="Sleep timer" title="Sleep timer"><svg><use href="#i-moon"/></svg><span id="sleep-left"></span></button>
+      <button class="btn icon ghost" id="tr-chapter" aria-label="Translate this chapter" aria-pressed="false" title="Translate this chapter"><svg><use href="#i-globe"/></svg></button>
+      <button class="btn icon ghost" id="add-bookmark" aria-label="Bookmark this spot" title="Bookmark this spot (B)"><svg><use href="#i-bookmark"/></svg></button>
+    </div>
   </header>
 
   <div class="stage">
-    <nav id="chapters" class="chapters" aria-label="Chapters">
-      <div id="chapter-job" class="chapter-job" hidden></div>
-      <ol id="chapter-list"></ol>
+    <nav id="chapters" class="chapters" aria-label="Book panel">
+      <div class="tabs" role="tablist" aria-label="Panel">
+        <button role="tab" id="tab-chapters" aria-selected="true" aria-controls="pane-chapters">Chapters</button>
+        <button role="tab" id="tab-notes" aria-selected="false" aria-controls="pane-notes" tabindex="-1">Notes</button>
+        <button role="tab" id="tab-bookmarks" aria-selected="false" aria-controls="pane-bookmarks" tabindex="-1">Bookmarks</button>
+        <button role="tab" id="tab-search" aria-selected="false" aria-controls="pane-search" tabindex="-1">Search</button>
+      </div>
+      <div id="pane-chapters" role="tabpanel" aria-labelledby="tab-chapters">
+        <img id="book-cover" class="book-cover" alt="" hidden>
+        <div id="chapter-job" class="chapter-job" hidden></div>
+        <ol id="chapter-list"></ol>
+      </div>
+      <div id="pane-notes" role="tabpanel" aria-labelledby="tab-notes" hidden><ul id="notes-list" class="side-list"></ul></div>
+      <div id="pane-bookmarks" role="tabpanel" aria-labelledby="tab-bookmarks" hidden><ul id="bookmarks-list" class="side-list"></ul></div>
+      <div id="pane-search" role="tabpanel" aria-labelledby="tab-search" hidden>
+        <form id="search-form" class="search-form" role="search"><input id="search-input" type="search" placeholder="Search this book" aria-label="Search this book" autocomplete="off" spellcheck="false"></form>
+        <ul id="search-list" class="side-list"></ul>
+      </div>
     </nav>
     <div class="reader-wrap">
       <article id="reader" class="reader" tabindex="-1" aria-live="off"></article>
@@ -140,6 +165,17 @@
   </form>
 </dialog>
 
+<!-- Stats -->
+<dialog id="stats" aria-labelledby="stats-title">
+  <form method="dialog">
+    <h2 id="stats-title">Listening</h2>
+    <div class="stat-nums" id="stat-nums"></div>
+    <div class="stat-chart" id="stat-chart" role="img"></div>
+    <div id="stat-books" class="stat-books"></div>
+    <div class="dialog-actions"><button class="btn primary" value="close">Done</button></div>
+  </form>
+</dialog>
+
 <!-- Settings -->
 <dialog id="settings" class="wide" aria-labelledby="settings-title">
   <form method="dialog">
@@ -165,7 +201,14 @@
             <label><input type="radio" name="font" value="sans"> Clean (sans)</label>
           </div>
         </div>
+        <div class="field slider-row"><span>Line spacing <output id="lh-out"></output></span><input id="line-height" type="range" min="1.2" max="2.4" step="0.1" aria-label="Line spacing"></div>
+        <div class="field slider-row"><span>Paragraph spacing <output id="ps-out"></output></span><input id="para-space" type="range" min="0.4" max="2.5" step="0.1" aria-label="Paragraph spacing"></div>
+        <div class="field slider-row"><span>Text width <output id="w-out"></output></span><input id="width" type="range" min="24" max="60" step="1" aria-label="Text width"></div>
+        <label class="check"><input type="checkbox" id="justify"> Justify text</label>
+        <label class="check"><input type="checkbox" id="hyphens"> Hyphenate long words</label>
         <label class="check"><input type="checkbox" id="focus"> Dim the paragraphs not being read</label>
+        <label class="check"><input type="checkbox" id="covers"> Show cover pictures</label>
+        <button class="btn ghost small-btn" type="button" id="reset-look">Reset the look</button>
       </section>
       <section>
         <h3>Listening</h3>
@@ -218,6 +261,7 @@
           <dt><kbd>Ctrl</kbd> + wheel</dt><dd>Smaller or larger text</dd>
           <dt><kbd>H</kbd></dt><dd>Highlight the selection</dd>
           <dt><kbd>N</kbd></dt><dd>Highlight it with a note</dd>
+          <dt><kbd>B</kbd></dt><dd>Bookmark this spot</dd>
           <dt><kbd>T</kbd></dt><dd>Translate the selection, or the line being read</dd>
           <dt>Select text</dt><dd>Translate, highlight, note, copy</dd>
           <dt>Right-click text</dt><dd>The same, plus play from here</dd>

@@ -1,6 +1,7 @@
 """Local HTTP backend for the Readalong window. Listens on 127.0.0.1 only, with a per-run token."""
 import hashlib
 import json
+import re
 import math
 import mimetypes
 import os
@@ -69,11 +70,12 @@ def log(msg, problem=True):
 # ---------- saved state ----------
 
 def _default_state():
-    return {"books": [], "positions": {}, "highlights": {}, "read": {}, "durations": {},
+    return {"books": [], "positions": {}, "highlights": {}, "read": {}, "durations": {}, "bookmarks": {}, "stats": {},
             "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False,
                          "translate": False, "translate_to": "en", "translate_fallback": "tr",
                          "theme": "warm", "auto_translate": False, "autoplay": True, "focus": True,
-                         "font": "serif"}}
+                         "font": "serif", "covers": True, "line_height": 1.7, "para_space": 1.15, "width": 34,
+                         "justify": False, "hyphens": False}}
 
 
 def load_state():
@@ -169,22 +171,43 @@ def names(files, folder):
     return [str(f.relative_to(folder).with_suffix("")).replace("\\", " / ") for f in files]
 
 
-def duration(f):
-    """Seconds of audio in a file, read from its header once and cached by size and time."""
+def probe(f):
+    """Length, embedded cover (hash) and tag title of an audio file, read once and cached by size and time."""
     st = f.stat()
     key = str(f)
     cached = state["durations"].get(key)
-    if cached and cached[0] == st.st_size and cached[1] == int(st.st_mtime):
-        return cached[2]
+    if isinstance(cached, dict) and cached["size"] == st.st_size and cached["mtime"] == int(st.st_mtime):
+        return cached
+    info = {"size": st.st_size, "mtime": int(st.st_mtime), "dur": 0.0, "cover": "", "tag": ""}
     try:
         import av
         with av.open(key) as c:
-            d = (c.duration or 0) / 1_000_000
+            info["dur"] = round((c.duration or 0) / 1_000_000, 2)
+            info["tag"] = str(c.metadata.get("title", ""))[:200]
+            pic = cover_bytes(c)
+            if pic:
+                info["cover"] = hashlib.sha1(pic[0]).hexdigest()[:16]
     except Exception:
-        d = 0.0
+        pass
     with lock:
-        state["durations"][key] = [st.st_size, int(st.st_mtime), round(d, 2)]
-    return d
+        state["durations"][key] = info
+    return info
+
+
+def cover_bytes(container):
+    """(bytes, mime) of the picture embedded in an audio file, or None."""
+    for st in container.streams:
+        if st.type == "video" and st.disposition & 1024:  # attached picture
+            for packet in container.demux(st):
+                data = bytes(packet)
+                if data:
+                    return data, "image/png" if st.codec_context.name == "png" else "image/jpeg"
+    return None
+
+
+def clean_tag(tag):
+    """"01 - Surah 002: The cow" -> "Surah 002: The cow"."""
+    return re.sub(r"^\s*\d+\s*[-.:_)]\s*", "", tag).strip()
 
 
 def book_info(book):
@@ -192,13 +215,20 @@ def book_info(book):
     files = chapters(book)
     labels = chapter_labels(names(files, folder))
     srt = tr.srt_paths(files)
-    chs = [{"i": i, "name": labels[i], "file": str(f.relative_to(folder)),
-            "has_text": srt[f].exists(), "size": f.stat().st_size, "dur": duration(f)} for i, f in enumerate(files)]
+    chs = []
+    for i, f in enumerate(files):
+        pr = probe(f)
+        chs.append({"i": i, "name": labels[i], "file": str(f.relative_to(folder)), "has_text": srt[f].exists(),
+                    "size": pr["size"], "dur": pr["dur"], "cover": pr["cover"], "tag": clean_tag(pr["tag"])})
+    covers = {c["cover"] for c in chs if c["cover"]}
     return {"id": book["id"], "title": folder.name.replace("_", " ").strip() or folder.name, "path": book["path"], "exists": folder.is_dir(),
             "chapters": chs, "with_text": sum(c["has_text"] for c in chs),
             "position": state["positions"].get(book["id"]),
             "size": sum(c["size"] for c in chs), "dur": sum(c["dur"] for c in chs),
-            "read": state["read"].get(book["id"], {}), "highlights": state["highlights"].get(book["id"], [])}
+            "read": state["read"].get(book["id"], {}), "highlights": state["highlights"].get(book["id"], []),
+            "bookmarks": state["bookmarks"].get(book["id"], []),
+            # one picture for the whole book, or a picture per chapter when they differ
+            "cover": next((c["i"] for c in chs if c["cover"]), None), "chapter_covers": len(covers) > 1}
 
 
 # ---------- transcription jobs ----------
@@ -393,7 +423,8 @@ def library():
             DURATIONS_SAVED.update(state["durations"])
             save_state()  # keep the probed lengths, so the next start is instant
     return {"books": books, "settings": settings_now, "langs": LANGS, "translate_langs": TRANSLATE_LANGS,
-            "themes": THEMES, "version": version, "in_app": window is not None, "problems": problems}
+            "themes": THEMES, "version": version, "in_app": window is not None, "problems": problems,
+            "stats": dict(state["stats"])}
 
 
 DURATIONS_SAVED = set()
@@ -412,6 +443,7 @@ def delete_book(bid):
         state["positions"].pop(bid, None)
         state["highlights"].pop(bid, None)
         state["read"].pop(bid, None)
+        state["bookmarks"].pop(bid, None)
         save_state()
         bump()
     return {"ok": True}
@@ -485,12 +517,82 @@ def save_highlights(bid):
             bottle.abort(400, "Bad highlight")
         clean.append({"id": str(h.get("id", ""))[:40], "ch": h["ch"], "a": _point(h.get("a")), "b": _point(h.get("b")),
                       "text": str(h.get("text", ""))[:2000], "note": str(h.get("note", ""))[:5000],
+                      "s": round(float(h["s"]), 2) if isinstance(h.get("s"), (int, float)) and math.isfinite(h["s"]) else None,
                       "at": float(h.get("at", 0)) if isinstance(h.get("at"), (int, float)) else time.time()})
     with lock:
         find_book(bid)
         state["highlights"][bid] = clean
         save_state()
     return {"highlights": clean}
+
+
+@app.post("/api/books/<bid>/bookmarks")
+def save_bookmarks(bid):
+    items = body().get("bookmarks")
+    if not isinstance(items, list) or len(items) > 5000:
+        bottle.abort(400, "Bad bookmarks")
+    clean = []
+    for b in items:
+        t = b.get("t") if isinstance(b, dict) else None
+        if not isinstance(b, dict) or not isinstance(b.get("ch"), int) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:
+            bottle.abort(400, "Bad bookmark")
+        clean.append({"id": str(b.get("id", ""))[:40], "ch": b["ch"], "t": round(float(t), 2),
+                      "text": str(b.get("text", ""))[:300], "at": float(b["at"]) if isinstance(b.get("at"), (int, float)) else time.time()})
+    with lock:
+        find_book(bid)
+        state["bookmarks"][bid] = clean
+        save_state()
+    return {"bookmarks": clean}
+
+
+@app.get("/api/books/<bid>/cover/<i:int>")
+def cover(bid, i):
+    import av
+    f = chapter_file(bid, i)
+    try:
+        with av.open(str(f)) as c:
+            pic = cover_bytes(c)
+    except Exception:  # unreadable file: no picture, not an error page
+        pic = None
+    if not pic:
+        bottle.abort(404, "No picture")
+    bottle.response.content_type = pic[1]
+    bottle.response.set_header("Cache-Control", "max-age=86400")
+    return pic[0]
+
+
+@app.get("/api/books/<bid>/search")
+def search(bid):
+    """Lines containing the query, across every chapter's text."""
+    q = " ".join(bottle.request.query.get("q", "").split()).lower()
+    if len(q) < 2:
+        return {"results": []}
+    with lock:
+        files = chapters(find_book(bid))
+    srt = tr.srt_paths(files)
+    out = []
+    for i, f in enumerate(files):
+        if not srt[f].exists():
+            continue
+        for s, _e, t in tr.parse_srt(srt[f].read_text(encoding="utf-8", errors="replace")):
+            if q in t.lower():
+                out.append({"ch": i, "s": round(s, 2), "t": t})
+                if len(out) >= 300:
+                    return {"results": out, "more": True}
+    return {"results": out}
+
+
+@app.post("/api/stats")
+def add_stats():
+    """Seconds actually listened, added up per day."""
+    sec = body().get("seconds")
+    if not isinstance(sec, (int, float)) or not math.isfinite(sec) or sec <= 0:
+        bottle.abort(400, "Bad seconds")
+    day = time.strftime("%Y-%m-%d")
+    with lock:
+        state["stats"][day] = round(state["stats"].get(day, 0) + min(float(sec), 600), 1)
+        save_state()
+        return {"today": state["stats"][day]}
 
 
 @app.post("/api/books/<bid>/read")
@@ -572,9 +674,13 @@ def settings():
             s["theme"] = data["theme"]
         if data.get("font") in ("serif", "sans"):
             s["font"] = data["font"]
-        for key in ("auto_translate", "autoplay", "focus"):
+        for key in ("auto_translate", "autoplay", "focus", "covers", "justify", "hyphens"):
             if isinstance(data.get(key), bool):
                 s[key] = data[key]
+        for key, lo, hi in (("line_height", 1.2, 2.4), ("para_space", 0.4, 2.5), ("width", 24, 60)):
+            v = data.get(key)
+            if isinstance(v, (int, float)) and math.isfinite(v):
+                s[key] = round(max(lo, min(hi, float(v))), 2)
         if isinstance(data.get("volume"), (int, float)) and math.isfinite(data["volume"]):
             s["volume"] = max(0.0, min(1.0, float(data["volume"])))
         if isinstance(data.get("muted"), bool):
@@ -629,6 +735,43 @@ def translate():
             _translations.clear()
         _translations[key] = {"text": text, "translation": out, "from": src, "to": target, "meanings": meanings}
     return _translations[key]
+
+
+@app.post("/api/translate-batch")
+def translate_batch():
+    """Translate up to 40 paragraphs at once (a chapter in a few calls instead of hundreds)."""
+    with lock:
+        s = dict(state["settings"])
+    if not s.get("translate"):
+        bottle.abort(403, "Translation is turned off in Settings.")
+    texts = body().get("texts")
+    if not isinstance(texts, list) or not texts or len(texts) > 40:
+        bottle.abort(400, "Send 1 to 40 paragraphs.")
+    texts = [" ".join(str(t).split())[:3000] for t in texts]
+    out = [None] * len(texts)
+    target = s["translate_to"]
+    try:
+        batch = []
+        for idx, t in enumerate(texts + [None]):
+            size = sum(len(texts[j]) for j in batch)
+            if t is None or (batch and size + len(t) > 4500):
+                joined = "\n\n".join(texts[j] for j in batch)
+                res, src, _ = google_translate(joined, target)
+                if src == target and s["translate_fallback"] != target:
+                    target = s["translate_fallback"]
+                    res, src, _ = google_translate(joined, target)
+                parts = [x.strip() for x in res.split("\n\n")]
+                if len(parts) != len(batch):
+                    parts = [google_translate(texts[j], target)[0] for j in batch]
+                for j, part in zip(batch, parts):
+                    out[j] = part
+                batch = []
+            if t is not None:
+                batch.append(idx)
+    except Exception as e:
+        log("translate batch: " + repr(e))
+        bottle.abort(502, "Couldn't reach Google Translate. Check the internet connection.")
+    return {"translations": out, "to": target}
 
 
 @app.post("/api/search")

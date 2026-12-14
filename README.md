@@ -50,6 +50,7 @@ Readalong remembers where you stopped in every book.
 | `M` | Mute or unmute |
 | `T` | Translate the selected words, or the line being read |
 | `H` / `N` | Highlight the selection / highlight it with a note |
+| `B` | Bookmark this spot |
 | `Ctrl` + wheel | Text size |
 | `?` | Show all keyboard shortcuts |
 | `F` | Jump back to the current line |
