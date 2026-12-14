@@ -26,6 +26,8 @@
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
     <symbol id="i-target" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke-width="1.2"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke-width="1.2"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
   </defs>
 </svg>
 
@@ -101,9 +103,15 @@
         <button class="btn icon ghost" id="fwd" aria-label="Forward 15 seconds" title="Forward 15 s (Right arrow: 5 s)"><svg><use href="#i-fwd"/></svg></button>
         <button class="btn icon ghost" id="next" aria-label="Next chapter" title="Next chapter"><svg><use href="#i-next"/></svg></button>
       </div>
+      <div class="right-controls">
+      <div class="volume" role="group" aria-label="Volume">
+        <button class="btn icon ghost" id="mute" aria-label="Mute" title="Mute (M)"><svg class="ic-vol"><use href="#i-vol"/></svg><svg class="ic-mute"><use href="#i-mute"/></svg></button>
+        <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume" title="Volume (Up and Down arrows)">
+      </div>
       <div class="size-controls" role="group" aria-label="Text size">
         <button class="btn ghost small" id="size-down" aria-label="Smaller text" title="Smaller text (-)">A</button>
         <button class="btn ghost" id="size-up" aria-label="Larger text" title="Larger text (+)">A</button>
+      </div>
       </div>
     </div>
   </footer>
@@ -131,6 +139,8 @@
         <dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next chapter</dd>
         <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster</dd>
         <dt><kbd>-</kbd> <kbd>+</kbd></dt><dd>Smaller or larger text</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Volume up or down</dd>
+        <dt><kbd>M</kbd></dt><dd>Mute or unmute</dd>
         <dt><kbd>F</kbd></dt><dd>Jump to the current line</dd>
         <dt><kbd>Esc</kbd></dt><dd>Back to the library</dd>
       </dl>

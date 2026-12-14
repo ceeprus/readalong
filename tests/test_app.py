@@ -291,6 +291,13 @@ class Hardening(Api):
     def test_flow(self):
         pass  # covered by Api
 
+    def test_volume_setting(self):
+        s = self.call("/api/settings", {"volume": 7, "muted": True})[1]
+        self.assertEqual((s["volume"], s["muted"]), (1.0, True))
+        s = self.call("/api/settings", {"volume": -1, "muted": "yes"})[1]  # bad mute value is ignored
+        self.assertEqual((s["volume"], s["muted"]), (0.0, True))
+        self.call("/api/settings", {"volume": 1.0, "muted": False})
+
     def test_foreign_host_is_refused(self):
         code, _, _ = self.call("/", token=False, headers={"Host": "attacker.example"})
         self.assertEqual(code, 403)

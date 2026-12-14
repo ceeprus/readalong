@@ -44,7 +44,8 @@ def log(msg):
 # ---------- saved state ----------
 
 def _default_state():
-    return {"books": [], "positions": {}, "settings": {"lang": "", "text_size": 20, "speed": 1.0}}
+    return {"books": [], "positions": {},
+            "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False}}
 
 
 def load_state():
@@ -438,6 +439,10 @@ def settings():
             s["lang"] = data["lang"]
         if isinstance(data.get("text_size"), (int, float)):
             s["text_size"] = max(14, min(36, int(data["text_size"])))
+        if isinstance(data.get("volume"), (int, float)) and math.isfinite(data["volume"]):
+            s["volume"] = max(0.0, min(1.0, float(data["volume"])))
+        if isinstance(data.get("muted"), bool):
+            s["muted"] = data["muted"]
         if isinstance(data.get("speed"), (int, float)):
             s["speed"] = max(0.5, min(3.0, float(data["speed"])))
         save_state()

@@ -57,7 +57,7 @@ Click **Listen** (or **Resume** if you've listened before).
 - **Click any sentence** to jump to it.
 - If you scroll away to read ahead, following pauses. Click **Back to current line** or press `F` to return.
 - The chapter list on the left shows a check mark next to chapters that have text. Click one to switch.
-- At the bottom: speed (click to cycle 0.75× to 2×), previous/next chapter, back/forward 15 seconds, and text size.
+- At the bottom: speed (click to cycle 0.75× to 2×), previous/next chapter, back/forward 15 seconds, volume (the speaker mutes, the slider sets the level; `↑` `↓` and `M` work too), and text size. Volume, speed and text size are remembered.
 - Media keys on your keyboard and headset work, and so does the Windows media overlay.
 
 When a chapter ends, the next one starts. Your place is saved every few seconds, so closing the app at any point is safe.

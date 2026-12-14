@@ -84,7 +84,11 @@ async function loadLibrary() {
   S.lib = data.books;
   S.version = data.version;
   // keep a text size the user just changed but that is not saved yet
-  S.settings = setTextSize.t ? { ...data.settings, text_size: S.settings.text_size } : data.settings;
+  const local = S.settings;
+  S.settings = { ...data.settings };
+  // keep changes the user just made but that are not saved yet
+  if (setTextSize.t) S.settings.text_size = local.text_size;
+  if (saveVolume.t) Object.assign(S.settings, { volume: local.volume, muted: local.muted });
   S.inApp = data.in_app;
   S.langs = data.langs;
   applyTextSize();
@@ -512,6 +516,42 @@ function stepSpeed(dir) {
   setSpeed(SPEEDS[next]);
 }
 
+// Volume: the slider is 0-100 and the audio level is its square, so the slider feels even to the ear.
+function applyVolume() {
+  const v = Math.max(0, Math.min(1, S.settings.volume ?? 1));
+  const muted = !!S.settings.muted || v === 0;
+  audio.volume = v * v;
+  audio.muted = muted;
+  const slider = $("#volume");
+  slider.value = Math.round(v * 100);
+  slider.style.setProperty("--p", (muted ? 0 : v * 100) + "%");
+  slider.setAttribute("aria-valuetext", muted ? "Muted" : `${Math.round(v * 100)}%`);
+  $("#mute").classList.toggle("muted", muted);
+  $("#mute").setAttribute("aria-label", muted ? "Unmute" : "Mute");
+  $("#mute").title = muted ? "Unmute (M)" : "Mute (M)";
+}
+function saveVolume() {
+  clearTimeout(saveVolume.t);
+  saveVolume.t = setTimeout(() => {
+    saveVolume.t = null;
+    api("/settings", { method: "POST", body: { volume: S.settings.volume, muted: !!S.settings.muted } }).catch(() => {});
+  }, 300);
+}
+function setVolume(v) {
+  S.settings.volume = Math.max(0, Math.min(1, v));
+  if (S.settings.volume > 0) S.settings.muted = false; // moving the volume up unmutes, like any player
+  applyVolume();
+  saveVolume();
+}
+function toggleMute() {
+  if (S.settings.muted || (S.settings.volume ?? 1) === 0) {
+    S.settings.muted = false;
+    if ((S.settings.volume ?? 1) === 0) S.settings.volume = 0.5;
+  } else S.settings.muted = true;
+  applyVolume();
+  saveVolume();
+}
+
 function showSpeed(v) {
   const label = (Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")) + "×";
   $("#speed").textContent = label;
@@ -524,6 +564,7 @@ function applyTextSize() {
   $("#text-size").value = px;
   $("#text-size").style.setProperty("--p", ((px - 14) / (36 - 14)) * 100 + "%");
   showSpeed(S.settings.speed || 1);
+  applyVolume();
 }
 function setTextSize(px) {
   S.settings.text_size = Math.max(14, Math.min(36, px));
@@ -598,6 +639,8 @@ $("#fwd").addEventListener("click", () => skip(15));
 $("#prev").addEventListener("click", () => loadChapter(S.ch - 1, 0, !audio.paused));
 $("#next").addEventListener("click", () => loadChapter(S.ch + 1, 0, !audio.paused));
 $("#speed").addEventListener("click", () => { const i = SPEEDS.findIndex((s) => Math.abs(s - S.settings.speed) < 0.01); setSpeed(SPEEDS[(i + 1) % SPEEDS.length]); });
+$("#mute").addEventListener("click", toggleMute);
+$("#volume").addEventListener("input", (e) => setVolume(e.target.value / 100)); // follows the pointer 1:1
 $("#size-down").addEventListener("click", () => setTextSize(S.settings.text_size - 2));
 $("#size-up").addEventListener("click", () => setTextSize(S.settings.text_size + 2));
 $("#back").addEventListener("click", backToLibrary);
@@ -679,6 +722,9 @@ document.addEventListener("keydown", (e) => {
     case "-": setTextSize(S.settings.text_size - 2); break;
     case "+": case "=": setTextSize(S.settings.text_size + 2); break;
     case "f": case "F": resumeFollowing(); break;
+    case "ArrowUp": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) + 0.05); break;
+    case "ArrowDown": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) - 0.05); break;
+    case "m": case "M": toggleMute(); break;
     case "Escape":
       if (matchMedia("(max-width: 860px)").matches && chaptersOpen()) { setChaptersOpen(false); $("#toggle-chapters").focus(); }
       else backToLibrary();

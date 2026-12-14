@@ -194,7 +194,14 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 .time:last-child { text-align: right; }
 .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-top: 4px; }
 .main-controls { display: flex; align-items: center; gap: 6px; }
-.size-controls { justify-self: end; display: flex; align-items: baseline; }
+.right-controls { justify-self: end; display: flex; align-items: center; gap: 10px; }
+.volume { display: flex; align-items: center; gap: 2px; }
+.volume input { width: 96px; flex: none; }
+#mute { position: relative; }
+#mute svg { position: absolute; transition: opacity 160ms var(--out), scale 160ms var(--out); }
+#mute .ic-mute, #mute.muted .ic-vol { opacity: 0; scale: 0.8; }
+#mute.muted .ic-mute { opacity: 1; scale: 1; }
+.size-controls { display: flex; align-items: baseline; }
 .size-controls .btn { width: 40px; padding: 0; font-family: var(--read); font-size: 19px; }
 .size-controls .btn.small { font-size: 14px; }
 .speed { justify-self: start; min-width: 56px; font-variant-numeric: tabular-nums; }
@@ -269,6 +276,7 @@ kbd { font: 12px var(--ui); padding: 1px 6px; border: 1px solid var(--line-stron
   .bar { padding: 12px 16px; }
   .transport { padding: 8px 12px 12px; }
   .size-controls .btn { width: 34px; }
+  .volume input { width: 64px; }
 }
 @media (min-width: 861px) {
   #player.hide-chapters .chapters { display: none; }
@@ -278,7 +286,7 @@ kbd { font: 12px var(--ui); padding: 1px 6px; border: 1px solid var(--line-stron
 @media (prefers-reduced-motion: reduce) {
   .view.entering { animation: none; }
   .btn:active:not(:disabled) { transform: none; }
-  .play svg { transition: opacity 120ms ease; scale: 1 !important; filter: none !important; }
+  .play svg, #mute svg { transition: opacity 120ms ease; scale: 1 !important; filter: none !important; }
   .bar-track.indeterminate .bar-fill { animation: none; width: 100%; opacity: 0.5; }
   .bar-fill { transition: none; }
   .toast, .follow, dialog, .chapters { translate: none !important; scale: 1 !important; }

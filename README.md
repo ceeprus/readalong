@@ -46,6 +46,8 @@ Readalong remembers where you stopped in every book.
 | `Shift` + `←` `→` | Previous or next chapter |
 | `[` `]` | Slower or faster |
 | `-` `+` | Smaller or larger text |
+| `↑` `↓` | Volume up or down |
+| `M` | Mute or unmute |
 | `F` | Jump back to the current line |
 | `Esc` | Back to the library |
 
