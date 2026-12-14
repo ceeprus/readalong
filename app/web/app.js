@@ -148,6 +148,7 @@ async function loadLibrary() {
   S.translateLangs = data.translate_langs;
   S.problems = data.problems;
   S.stats = data.stats;
+  S.saved = data.saved;
   applyTextSize();
   renderLibrary();
 }
@@ -493,6 +494,7 @@ async function loadChapter(i, t = 0, play = true) {
     updateTime();
   }, { once: true });
   setMediaSession();
+  loadPauses(i);
   await loadText(i);
   if (play) audio.play().catch(() => {});
 }
@@ -612,7 +614,7 @@ function resumeFollowing() {
 
 // Animation frame loop while playing, so the highlight changes on the word, not up to 250 ms late.
 let raf = 0;
-function tick() { syncText(); updateTime(); raf = audio.paused ? 0 : requestAnimationFrame(tick); }
+function tick() { applyPauses(); syncText(); updateTime(); raf = audio.paused ? 0 : requestAnimationFrame(tick); }
 
 let seeking = false;
 function updateTime() {
@@ -646,6 +648,54 @@ function stepSpeed(dir) {
   const cur = SPEEDS.findIndex((s) => Math.abs(s - S.settings.speed) < 0.01);
   const next = cur === -1 ? 1 : Math.max(0, Math.min(SPEEDS.length - 1, cur + dir));
   setSpeed(SPEEDS[next]);
+}
+
+
+// ---------- pauses: speed through them or skip them (like Jump Cutter) ----------
+// Readalong knows every pause in advance (voice detection), so it never has to guess ahead from loudness.
+const MARGIN_BEFORE = 0.07, MARGIN_AFTER = 0.02; // quiet kept next to speech, so words are never clipped
+let pauseMap = [], savedAcc = 0, savedSession = 0, lastPauseT = -1, skippingPause = false;
+const pauseMode = () => S.settings.pauses || "normal";
+async function loadPauses(i) {
+  pauseMap = [];
+  if (pauseMode() === "normal" || !S.book) return;
+  try {
+    const r = await api(`/books/${S.book.id}/pauses/${i}`);
+    if (S.ch !== i) return;
+    pauseMap = r.pauses.map(([a, b]) => [a + MARGIN_AFTER, b - MARGIN_BEFORE]).filter(([a, b]) => b - a > 0.08);
+    if (i + 1 < S.book.chapters.length) api(`/books/${S.book.id}/pauses/${i + 1}`).catch(() => {}); // ready for the next one
+  } catch { /* no map: play normally */ }
+}
+function pauseAt(t) {
+  let lo = 0, hi = pauseMap.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (pauseMap[mid][0] <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans >= 0 && t < pauseMap[ans][1] ? pauseMap[ans] : null;
+}
+function applyPauses() {
+  const base = S.settings.speed || 1;
+  const mode = pauseMode();
+  if (mode === "normal" || !pauseMap.length || audio.paused || seeking) {
+    if (audio.playbackRate !== base) audio.playbackRate = base;
+    lastPauseT = -1;
+    return;
+  }
+  const t = audio.currentTime, gap = pauseAt(t);
+  const dt = lastPauseT >= 0 ? t - lastPauseT : 0;
+  lastPauseT = t;
+  if (mode === "skip") {
+    if (gap) { savedAcc += (gap[1] - t) / base; skippingPause = true; audio.currentTime = gap[1]; lastPauseT = gap[1]; }
+    return;
+  }
+  const want = gap ? Math.min(16, base * (S.settings.pause_speed || 2.14)) : base;
+  if (audio.playbackRate !== want) audio.playbackRate = want;
+  if (gap && dt > 0 && dt < 1) savedAcc += dt / base - dt / want; // listening time saved by the faster stretch
+}
+function setPauseMode(mode) {
+  S.settings.pauses = mode;
+  saveSetting({ pauses: mode });
+  showSpeed(S.settings.speed || 1);
+  loadPauses(S.ch);
+  toast({ normal: "Pauses play normally", speed: "Speeding through pauses", skip: "Skipping pauses" }[mode]);
 }
 
 // Volume: the slider is 0-100 and the audio level is its square, so the slider feels even to the ear.
@@ -687,8 +737,10 @@ function toggleMute() {
 const speedLabel = (v) => (Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")) + "×";
 function showSpeed(v) {
   const label = speedLabel(v);
-  $("#speed").textContent = label;
-  $("#speed").setAttribute("aria-label", `Playback speed ${label}`);
+  const p = pauseMode();
+  $("#speed").textContent = label + (p === "normal" ? "" : " ·");
+  $("#speed").classList.toggle("pauses-on", p !== "normal");
+  $("#speed").setAttribute("aria-label", `Playback speed ${label}` + (p === "speed" ? ", speeding through pauses" : p === "skip" ? ", skipping pauses" : ""));
 }
 function applyTextSize() {
   const px = S.settings.text_size;
@@ -782,7 +834,7 @@ audio.addEventListener("timeupdate", () => {
   const bar = $("#chapter-list").children[S.ch]?.querySelector(".ch-bar i");
   if (bar && S.book && !chapterRead(S.book, S.ch) && audio.duration) bar.style.setProperty("--p", (audio.currentTime / audio.duration) * 100 + "%"); if (!raf) { syncText(); updateTime(); } if (Date.now() - lastSaved > 5000 && !audio.paused) savePosition(); });
 audio.addEventListener("durationchange", updateTime);
-audio.addEventListener("seeked", () => syncText(true));
+audio.addEventListener("seeked", () => { syncText(!skippingPause); skippingPause = false; }); // a skipped pause scrolls smoothly, a real seek jumps
 audio.addEventListener("ended", () => {
   if (sleep.chapter) { // sleep timer set to "end of this chapter"
     sleep.chapter = false; showSleep(); savePosition(); toast("Sleep timer: paused at the end of the chapter");
@@ -802,8 +854,15 @@ $("#next").addEventListener("click", () => loadChapter(S.ch + 1, 0, !audio.pause
 $("#speed").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   // opens above the whole playback bar, so it never covers the position slider
-  openMenu(SPEEDS.map((v) => ({ label: speedLabel(v), checked: Math.abs(v - (S.settings.speed || 1)) < 0.01, run: () => setSpeed(v) })),
-    r.left, $(".transport").getBoundingClientRect().top - 6, { returnFocus: e.currentTarget, narrow: true });
+  const p = pauseMode();
+  openMenu([
+    ...SPEEDS.map((v) => ({ label: speedLabel(v), checked: Math.abs(v - (S.settings.speed || 1)) < 0.01, run: () => setSpeed(v) })),
+    { sep: true },
+    { label: "Pauses: play normally", checked: p === "normal", run: () => setPauseMode("normal") },
+    { label: "Pauses: speed through", checked: p === "speed", run: () => setPauseMode("speed") },
+    { label: "Pauses: skip", checked: p === "skip", run: () => setPauseMode("skip") },
+    savedSession >= 1 ? { info: `Saved ${fmtLength(savedSession).replace(/^0 min$/, "under a minute")} this session` } : null,
+  ], r.left, $(".transport").getBoundingClientRect().top - 6, { returnFocus: e.currentTarget });
 });
 $("#mute").addEventListener("click", toggleMute);
 $("#volume").addEventListener("input", (e) => setVolume(e.target.value / 100)); // follows the pointer 1:1
@@ -1475,12 +1534,13 @@ function countListening() {
     if (d > 0 && d < 2) listened += d; // a seek or a sleeping PC does not count
   }
   lastTick = audio.paused ? 0 : now;
-  if (listened >= 30) flushListening();
+  if (listened >= 30 || savedAcc >= 30) flushListening();
 }
 function flushListening(beacon = false) {
-  if (listened < 1) return;
-  const body = { seconds: Math.round(listened) };
-  listened = 0;
+  if (listened < 1 && savedAcc < 1) return;
+  const body = { seconds: Math.round(listened), saved: Math.round(savedAcc * 10) / 10 };
+  savedSession += savedAcc;
+  listened = 0; savedAcc = 0;
   if (beacon) navigator.sendBeacon(`/api/stats?t=${encodeURIComponent(TOKEN)}`, new Blob([JSON.stringify(body)], { type: "application/json" }));
   else api("/stats", { method: "POST", body }).catch(() => {});
 }
@@ -1496,6 +1556,7 @@ async function openStats() {
   const back = (n) => { const d = new Date(today); d.setDate(d.getDate() - n); return d; };
   const sum = (n) => Array.from({ length: n }, (_, i) => days[key(back(i))] || 0).reduce((a, b) => a + b, 0);
   const all = Object.values(days).reduce((a, b) => a + b, 0);
+  $("#stat-saved").textContent = S.saved >= 60 ? `Skipping pauses has saved you ${fmtLength(S.saved)} so far.` : "";
   $("#stat-nums").replaceChildren(...[["Today", sum(1)], ["Last 7 days", sum(7)], ["All time", all]].map(([k, v]) =>
     el("div", { class: "stat" }, el("span", { class: "stat-v" }, fmtLength(v)), el("span", { class: "stat-k" }, k))));
   const last = Array.from({ length: 14 }, (_, i) => back(13 - i));
@@ -1538,6 +1599,11 @@ $("#open-settings").addEventListener("click", () => {
   $("#translate-on").checked = !!S.settings.translate;
   $("#auto-translate").checked = !!S.settings.auto_translate;
   $("#autoplay").checked = S.settings.autoplay !== false;
+  $("#pauses").value = pauseMode();
+  $("#pause-speed").value = S.settings.pause_speed || 2.14;
+  $("#pause-speed").style.setProperty("--p", (((S.settings.pause_speed || 2.14) - 1.25) / (5 - 1.25)) * 100 + "%");
+  $("#pause-speed-out").textContent = speedLabel(S.settings.pause_speed || 2.14);
+  $("#pause-speed-row").hidden = pauseMode() !== "speed";
   $("#focus").checked = S.settings.focus !== false;
   $("#covers").checked = S.settings.covers !== false;
   $("#auto-update").checked = S.settings.auto_update !== false;
@@ -1576,6 +1642,15 @@ for (const [id, key] of [["#line-height", "line_height"], ["#para-space", "para_
 $("#reset-look").addEventListener("click", () => saveLook({ text_size: 20, line_height: 1.7, para_space: 1.15, width: 34, justify: false, hyphens: false, font: "serif", focus: true }));
 $("#auto-translate").addEventListener("change", (e) => saveSetting({ auto_translate: e.target.checked }));
 $("#autoplay").addEventListener("change", (e) => saveSetting({ autoplay: e.target.checked }));
+$("#pauses").addEventListener("change", (e) => { setPauseMode(e.target.value); $("#pause-speed-row").hidden = e.target.value !== "speed"; });
+$("#pause-speed").addEventListener("input", (e) => {
+  const v = +e.target.value;
+  S.settings.pause_speed = v;
+  $("#pause-speed-out").textContent = speedLabel(v);
+  e.target.style.setProperty("--p", ((v - 1.25) / (5 - 1.25)) * 100 + "%");
+  clearTimeout(saveLook.ps);
+  saveLook.ps = setTimeout(() => saveSetting({ pause_speed: v }), 300);
+});
 $("#update-btn").addEventListener("click", updateButton);
 $("#auto-update").addEventListener("change", (e) => saveSetting({ auto_update: e.target.checked }));
 $("#open-log").addEventListener("click", () => api("/reveal-log", { method: "POST" }).catch((er) => toast(er.message, "error")));

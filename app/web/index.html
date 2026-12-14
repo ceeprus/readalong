@@ -172,6 +172,7 @@
     <div class="stat-nums" id="stat-nums"></div>
     <div class="stat-chart" id="stat-chart" role="img"></div>
     <div id="stat-books" class="stat-books"></div>
+    <p id="stat-saved" class="note-line stat-saved"></p>
     <div class="dialog-actions"><button class="btn primary" value="close">Done</button></div>
   </form>
 </dialog>
@@ -229,6 +230,13 @@
           <small>Used when making text. Pick the language if detection gets it wrong.</small>
         </label>
         <label class="check"><input type="checkbox" id="autoplay"> Play the next chapter when one ends</label>
+        <label class="sub-field"><span>Pauses in the reading</span>
+          <select id="pauses">
+            <option value="normal">Play them normally</option>
+            <option value="speed">Speed through them (like Jump Cutter)</option>
+            <option value="skip">Skip them</option>
+          </select></label>
+        <div class="field slider-row" id="pause-speed-row"><span>Speed during pauses <output id="pause-speed-out"></output></span><input id="pause-speed" type="range" min="1.25" max="5" step="0.05" aria-label="Speed during pauses"></div>
         <h3 class="gap">Translation</h3>
         <label class="check"><input type="checkbox" id="translate-on"> Translate with Google Translate</label>
         <small class="note">Only the words you choose are sent to Google.</small>
@@ -256,7 +264,7 @@
           <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
           <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 5 seconds</dd>
           <dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next chapter</dd>
-          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster (or click the speed for a list)</dd>
+          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster (click the speed for a list and pause skipping)</dd>
           <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Volume up or down</dd>
           <dt><kbd>M</kbd></dt><dd>Mute or unmute</dd>
         </dl>

@@ -328,6 +328,15 @@ class Hardening(Api):
         self.call("/api/settings", {"line_height": 1.7, "width": 34, "covers": True})
         self.call(f"/api/books/{bid}", method="DELETE")
 
+    def test_pause_settings_and_saved_time(self):
+        s = self.call("/api/settings", {"pauses": "skip", "pause_speed": 99})[1]
+        self.assertEqual((s["pauses"], s["pause_speed"]), ("skip", 5.0))
+        self.assertEqual(self.call("/api/settings", {"pauses": "fast"})[1]["pauses"], "skip")  # unknown mode ignored
+        self.call("/api/settings", {"pauses": "normal", "pause_speed": 2.14})
+        before = self.call("/api/library", method="GET")[1]["saved"]
+        self.assertAlmostEqual(self.call("/api/stats", {"saved": 12.5})[1]["saved"], before + 12.5)
+        self.assertEqual(self.call("/api/stats", {"saved": -1})[0], 400)
+
     def test_translate_is_off_until_turned_on(self):
         self.assertEqual(self.call("/api/translate", {"text": "hello"})[0], 403)
         s = self.call("/api/settings", {"translate_to": "xx", "translate_fallback": "tr"})[1]

@@ -407,6 +407,8 @@ body:has(#player:not([hidden])) .toasts { right: 50%; translate: 50% 0; bottom: 
 /* menus */
 .ctx { max-width: 320px; }
 .ctx.narrow { min-width: 96px; }
+#speed.pauses-on { color: var(--accent); }
+.stat-saved { margin-top: 14px; }
 .ctx button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctx button.danger { color: var(--danger); }
 .ctx button[aria-checked="true"] { color: var(--accent); font-weight: 600; }

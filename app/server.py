@@ -72,12 +72,13 @@ def log(msg, problem=True):
 # ---------- saved state ----------
 
 def _default_state():
-    return {"books": [], "positions": {}, "highlights": {}, "read": {}, "durations": {}, "bookmarks": {}, "stats": {},
+    return {"books": [], "positions": {}, "highlights": {}, "read": {}, "durations": {}, "bookmarks": {}, "stats": {}, "saved": 0,
             "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False,
                          "translate": False, "translate_to": "en", "translate_fallback": "tr",
                          "theme": "warm", "auto_translate": False, "autoplay": True, "focus": True,
                          "font": "serif", "covers": True, "line_height": 1.7, "para_space": 1.15, "width": 34,
-                         "justify": False, "hyphens": False, "auto_update": True, "tr_mode": "below"},
+                         "justify": False, "hyphens": False, "auto_update": True, "tr_mode": "below",
+                         "pauses": "normal", "pause_speed": 2.14},
             "last_update_check": 0}
 
 
@@ -427,7 +428,7 @@ def library():
             save_state()  # keep the probed lengths, so the next start is instant
     return {"books": books, "settings": settings_now, "langs": LANGS, "translate_langs": TRANSLATE_LANGS,
             "themes": THEMES, "version": version, "in_app": window is not None, "problems": problems,
-            "stats": dict(state["stats"])}
+            "stats": dict(state["stats"]), "saved": state.get("saved", 0)}
 
 
 DURATIONS_SAVED = set()
@@ -585,17 +586,54 @@ def search(bid):
     return {"results": out}
 
 
+# ---------- pauses (for skipping silence) ----------
+PAUSES_DIR = DATA / "pauses"
+_pause_lock = threading.Lock()
+
+
+def pauses_for(f):
+    """Silent stretches of an audio file as [[start, end], ...], from voice detection; cached on disk."""
+    st = f.stat()
+    key = hashlib.sha1(f"{f}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:20]
+    cache = PAUSES_DIR / f"{key}.json"
+    if cache.exists():
+        try:
+            return json.loads(cache.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    with _pause_lock:  # one at a time: decoding a long chapter is heavy
+        from faster_whisper.audio import decode_audio
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        audio = decode_audio(str(f), sampling_rate=16000)
+        speech = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=150, speech_pad_ms=60))
+        gaps = [[round(a["end"] / 16000, 3), round(b["start"] / 16000, 3)] for a, b in zip(speech, speech[1:])]
+        if speech and speech[0]["start"] > 4800:  # silence before the first word
+            gaps.insert(0, [0.0, round(speech[0]["start"] / 16000, 3)])
+    PAUSES_DIR.mkdir(parents=True, exist_ok=True)
+    cache.write_text(json.dumps(gaps), encoding="utf-8")
+    return gaps
+
+
+@app.get("/api/books/<bid>/pauses/<i:int>")
+def get_pauses(bid, i):
+    return {"pauses": pauses_for(chapter_file(bid, i))}
+
+
 @app.post("/api/stats")
 def add_stats():
     """Seconds actually listened, added up per day."""
-    sec = body().get("seconds")
-    if not isinstance(sec, (int, float)) or not math.isfinite(sec) or sec <= 0:
+    data = body()
+    sec, saved = data.get("seconds", 0), data.get("saved", 0)
+    ok = lambda v: isinstance(v, (int, float)) and math.isfinite(v) and v >= 0
+    if not ok(sec) or not ok(saved) or sec + saved <= 0:
         bottle.abort(400, "Bad seconds")
     day = time.strftime("%Y-%m-%d")
     with lock:
-        state["stats"][day] = round(state["stats"].get(day, 0) + min(float(sec), 600), 1)
+        if sec:
+            state["stats"][day] = round(state["stats"].get(day, 0) + min(float(sec), 600), 1)
+        state["saved"] = round(state.get("saved", 0) + min(float(saved), 600), 1)
         save_state()
-        return {"today": state["stats"][day]}
+        return {"today": state["stats"].get(day, 0), "saved": state["saved"]}
 
 
 @app.post("/api/books/<bid>/read")
@@ -675,6 +713,11 @@ def settings():
                 s[key] = data[key]
         if data.get("theme") in THEMES:
             s["theme"] = data["theme"]
+        if data.get("pauses") in ("normal", "speed", "skip"):
+            s["pauses"] = data["pauses"]
+        v = data.get("pause_speed")
+        if isinstance(v, (int, float)) and math.isfinite(v):
+            s["pause_speed"] = round(max(1.25, min(5.0, float(v))), 2)
         if data.get("tr_mode") in ("below", "replace"):
             s["tr_mode"] = data["tr_mode"]
         if data.get("font") in ("serif", "sans"):
