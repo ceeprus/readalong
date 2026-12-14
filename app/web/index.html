@@ -26,6 +26,17 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5z"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/></symbol>
+    <symbol id="i-translate" viewBox="0 0 24 24"><path d="M4 5h9M8.5 3v2M11 5c-.8 3.8-3.2 6.6-6.5 8M6.5 8.5c1.2 2.2 3 3.8 5.5 4.8"/><path d="M13 21l4-9 4 9M14.5 18h5"/></symbol>
+    <symbol id="i-marker" viewBox="0 0 24 24"><path d="M14.5 4.5l5 5L10 19H5v-5z"/><path d="M12.5 6.5l5 5M4 21h16"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5M8.5 9h7M8.5 12.5h4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4v4h4"/></symbol>
+    <symbol id="i-checks" viewBox="0 0 24 24"><path d="M3.5 12.5l4 4L15 9"/><path d="M12 16.5l1 1L20.5 9"/></symbol>
+    <symbol id="i-below" viewBox="0 0 24 24"><path d="M5 5h14M5 9h10"/><path d="M5 15h14M5 19h10" stroke-dasharray="1.5 2.5"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M5 8h13l-3.5-3.5M19 16H6l3.5 3.5"/></symbol>
+    <symbol id="i-off" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M6.5 17.5l11-11"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
@@ -212,7 +223,7 @@
         <label class="check"><input type="checkbox" id="justify"> Justify text</label>
         <label class="check"><input type="checkbox" id="hyphens"> Hyphenate long words</label>
         <label class="check"><input type="checkbox" id="focus"> Dim the paragraphs not being read</label>
-        <button class="btn ghost small-btn" type="button" id="reset-look">Reset the look</button>
+        <button class="btn ghost small-btn" type="button" id="reset-look"><svg><use href="#i-reset"/></svg>Reset the look</button>
         <h3 class="gap">Updates</h3>
         <p id="update-line" class="note-line"></p>
         <label class="check"><input type="checkbox" id="auto-update"> Install updates automatically</label>
@@ -220,7 +231,7 @@
         <button class="btn ghost small-btn" type="button" id="update-btn">Check for updates</button>
         <h3 class="gap">Problems</h3>
         <p id="problems" class="note-line"></p>
-        <button class="btn ghost small-btn" type="button" id="open-log">Open the log folder</button>
+        <button class="btn ghost small-btn" type="button" id="open-log"><svg><use href="#i-folder"/></svg>Open the log folder</button>
       </section>
       <section>
         <h3>Listening</h3>

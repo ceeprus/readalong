@@ -412,7 +412,13 @@ body:has(#player:not([hidden])) .toasts { right: 50%; translate: 50% 0; bottom: 
 .ctx.narrow { min-width: 96px; }
 #speed.pauses-on { color: var(--accent); }
 .stat-saved { margin-top: 14px; }
-.ctx button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx button span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx button { justify-content: flex-start; gap: 10px; }
+.ctx button svg, .ctx-gap { width: 17px; height: 17px; flex: none; color: var(--text-3); }
+.ctx button:hover svg, .ctx button:focus-visible svg { color: var(--text-2); }
+.ctx button.danger svg { color: var(--danger); }
+.ctx button[aria-checked="true"] svg { color: var(--accent); }
+.ctx kbd { margin-left: 18px; }
 .ctx button.danger { color: var(--danger); }
 .ctx button[aria-checked="true"] { color: var(--accent); font-weight: 600; }
 .ctx-sep { height: 1px; margin: 4px 6px; background: var(--line-strong); }
@@ -435,7 +441,8 @@ dialog section h3.gap { margin-top: 22px; }
 .seg input, .check input { accent-color: var(--accent); }
 .note-line { margin: 0 0 8px; font-size: 13px; color: var(--text-2); }
 .small-btn { min-height: 32px; padding: 0 10px; font-size: 13px; }
-.btn.ghost.small-btn { margin-left: -10px; } /* the text, not the hover box, aligns with the column */
+.btn.ghost.small-btn { margin-left: -10px; }
+.small-btn svg { width: 16px; height: 16px; } /* the text, not the hover box, aligns with the column */
 
 /* note dialog */
 .note-quote { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--accent); color: var(--text-2); font-family: var(--read); max-height: 7.5em; overflow: auto; }

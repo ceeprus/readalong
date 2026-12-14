@@ -224,10 +224,10 @@ function renderLibrary() {
         const r = e.currentTarget.getBoundingClientRect();
         openMenu([
           { info: b.path },
-          { label: "Copy folder path", run: () => copyText(b.path) },
-          b.exists ? { label: "Show in Explorer", run: () => api("/reveal", { method: "POST", body: { book_id: b.id } }).catch((er) => toast(er.message, "error")) } : null,
+          { icon: "copy", label: "Copy folder path", run: () => copyText(b.path) },
+          b.exists ? { icon: "folder", label: "Show in Explorer", run: () => api("/reveal", { method: "POST", body: { book_id: b.id } }).catch((er) => toast(er.message, "error")) } : null,
           { sep: true },
-          { label: "Remove from library…", danger: true, run: () => removeBook(b) },
+          { icon: "trash", label: "Remove from library…", danger: true, run: () => removeBook(b) },
         ], r.right - 240, r.bottom + 4, { returnFocus: e.currentTarget });
       } }, icon("down")));
 
@@ -878,10 +878,10 @@ $("#chapter-list").addEventListener("contextmenu", (e) => {
   const i = [...$("#chapter-list").children].indexOf(btn.parentElement);
   const read = chapterRead(S.book, i);
   openMenu([
-    { label: read ? "Mark as not listened" : "Mark as listened", run: () => markRead([i], !read) },
-    chapterDone(S.book, i) > 0 || (i === S.ch && audio.currentTime > 1) ? { label: "Reset progress", run: () => resetChapter(i) } : null,
-    i > 0 ? { label: "Mark everything before as listened", run: () => markRead([...Array(i).keys()], true) } : null,
-    { label: "Play from the start", run: () => loadChapter(i, 0, true) },
+    { icon: read ? "x" : "check", label: read ? "Mark as not listened" : "Mark as listened", run: () => markRead([i], !read) },
+    chapterDone(S.book, i) > 0 || (i === S.ch && audio.currentTime > 1) ? { icon: "reset", label: "Reset progress", run: () => resetChapter(i) } : null,
+    i > 0 ? { icon: "checks", label: "Mark everything before as listened", run: () => markRead([...Array(i).keys()], true) } : null,
+    { icon: "play", label: "Play from the start", run: () => loadChapter(i, 0, true) },
   ], e.clientX, e.clientY, { returnFocus: btn });
 });
 // Ctrl + mouse wheel changes the text size, like in a browser.
@@ -1038,13 +1038,17 @@ let menuReturn = null; // where focus goes back to when the menu closes
 function openMenu(items, x, y, { returnFocus = reader, focusFirst = true, narrow = false } = {}) {
   closeTranslate(false);
   ctx.classList.toggle("narrow", narrow);
-  ctx.replaceChildren(...items.filter(Boolean).map((it) => {
+  const list = items.filter(Boolean);
+  // one leading column for icons or the check of the current choice, so every label starts at the same place
+  const lead = list.some((it) => it.icon || it.checked !== undefined);
+  ctx.replaceChildren(...list.map((it) => {
     if (it.sep) return el("div", { class: "ctx-sep", role: "separator" });
     if (it.info) return el("p", { class: "ctx-info" }, it.info);
     const radio = it.checked !== undefined;
+    const mark = it.icon ? icon(it.icon) : radio && it.checked ? icon("check") : lead ? el("i", { class: "ctx-gap" }) : null;
     return el("button", { role: radio ? "menuitemradio" : "menuitem", "aria-checked": radio ? String(it.checked) : null,
       tabindex: "-1", class: it.danger ? "danger" : null, onclick: () => { closeCtx(false); it.run(); } },
-    el("span", {}, it.label), it.kbd ? el("kbd", {}, it.kbd) : null);
+    mark, el("span", {}, it.label), it.kbd ? el("kbd", {}, it.kbd) : null);
   }));
   ctx.hidden = false;
   const w = ctx.offsetWidth, h = ctx.offsetHeight;
@@ -1117,16 +1121,16 @@ function textMenu(x, y, span, focusFirst = true) {
   const hl = sel ? null : highlightAt(x, y);
   openMenu([
     hl?.note ? { info: hl.note } : null,
-    hl ? { label: hl.note ? "Edit note" : "Add note", run: () => editNote(hl) } : null,
-    hl ? { label: "Remove highlight", run: () => removeHighlight(hl) } : null,
+    hl ? { icon: "note", label: hl.note ? "Edit note" : "Add note", run: () => editNote(hl) } : null,
+    hl ? { icon: "x", label: "Remove highlight", run: () => removeHighlight(hl) } : null,
     hl ? { sep: true } : null,
-    { label: sel ? "Translate" : "Translate this line", kbd: "T",
+    { icon: "translate", label: sel ? "Translate" : "Translate this line", kbd: "T",
       run: () => (sel ? openTranslate(sel.text, sel.rect) : span && openTranslate(span.textContent, span.getBoundingClientRect())) },
-    sel ? { label: "Highlight", kbd: "H", run: () => addHighlight(range) } : null,
-    sel ? { label: "Add note", kbd: "N", run: () => { const h = addHighlight(range); if (h) editNote(h); } } : null,
-    span ? { label: "Play from here", run: () => playFrom(span) } : null,
-    sel ? { label: "Copy", kbd: "Ctrl+C", run: () => copyText(sel.text) } : null,
-    sel ? { label: "Search on Google", run: () => searchText(sel.text) } : null,
+    sel ? { icon: "marker", label: "Highlight", kbd: "H", run: () => addHighlight(range) } : null,
+    sel ? { icon: "note", label: "Add note", kbd: "N", run: () => { const h = addHighlight(range); if (h) editNote(h); } } : null,
+    span ? { icon: "play", label: "Play from here", run: () => playFrom(span) } : null,
+    sel ? { icon: "copy", label: "Copy", kbd: "Ctrl+C", run: () => copyText(sel.text) } : null,
+    sel ? { icon: "search", label: "Search on Google", run: () => searchText(sel.text) } : null,
   ], x, y, { focusFirst });
 }
 
@@ -1400,9 +1404,10 @@ $("#sleep").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   const on = sleep.until || sleep.chapter;
   openMenu([
-    on ? { label: "Turn off", run: () => setSleep(0) } : null,
+    on ? { icon: "off", label: "Turn off", run: () => setSleep(0) } : null,
+    on ? { sep: true } : null,
     ...[10, 15, 30, 45, 60, 90].map((m) => ({ label: `In ${m} minutes`, run: () => setSleep(m) })),
-    { label: "At the end of this chapter", run: () => setSleep(0, true) },
+    { icon: "flag", label: "At the end of this chapter", run: () => setSleep(0, true) },
   ], r.right - 220, r.bottom + 4, { returnFocus: e.currentTarget });
 });
 
@@ -1517,10 +1522,10 @@ $("#tr-chapter").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   const on = S.trChapter, mode = trMode();
   openMenu([
-    { label: "Translation under each paragraph", checked: on && mode === "below", run: () => setTranslationMode("below") },
-    { label: "Translation instead of the text", checked: on && mode === "replace", run: () => setTranslationMode("replace") },
+    { icon: "below", label: "Translation under each paragraph", checked: on && mode === "below", run: () => setTranslationMode("below") },
+    { icon: "swap", label: "Translation instead of the text", checked: on && mode === "replace", run: () => setTranslationMode("replace") },
     on ? { sep: true } : null,
-    on ? { label: "Turn off", run: () => setTranslationMode(null) } : null,
+    on ? { icon: "off", label: "Turn off", run: () => setTranslationMode(null) } : null,
   ], r.right - 290, r.bottom + 4, { returnFocus: e.currentTarget });
 });
 
