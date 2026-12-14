@@ -665,9 +665,7 @@ const reader = $("#reader");
 let seekTimer = null;
 reader.addEventListener("click", (e) => {
   if (isNarrow() && chaptersOpen()) return setChaptersOpen(false); // tap outside closes the drawer
-  // A click outside the popup closes it, but not the click that ends a new selection (that one translates).
-  if (!$("#tr-pop").hidden) return getSelection().toString() ? undefined : closeTranslate();
-  if (swallowClick) { swallowClick = false; return; }
+  if (swallowClick) { swallowClick = false; return; } // this click only closed a menu or popup
   clearTimeout(seekTimer);
   const span = e.target.closest(".cue");
   // A double-click selects a word to translate, so its first click must not jump the audio:
@@ -777,11 +775,11 @@ function openTranslate(text, rect) {
   $("#tr-close").focus();
 }
 
-function closeTranslate() {
+function closeTranslate(refocus = true) {
   if (trPop.hidden) return;
   trPop.hidden = true;
   getSelection().removeAllRanges();
-  reader.focus({ preventScroll: true });
+  if (refocus) reader.focus({ preventScroll: true }); // not on a click elsewhere: that click decides focus
   if (trResume) audio.play().catch(() => {});
   trResume = false;
 }
@@ -890,9 +888,14 @@ ctx.addEventListener("keydown", (e) => {
   e.stopPropagation(); // the player's own shortcuts must not fire while the menu is open
 });
 let swallowClick = false; // the click that closes the menu must not also jump the audio
+// Any press outside an open menu or translation closes it (and drops the old selection), wherever it lands.
 document.addEventListener("mousedown", (e) => {
   if (!ctx.hidden && !ctx.contains(e.target)) { swallowClick = reader.contains(e.target); closeCtx(false); }
-});
+  if (!trPop.hidden && !trPop.contains(e.target)) {
+    swallowClick = reader.contains(e.target) && e.detail === 1;
+    closeTranslate(false);
+  }
+}, true);
 reader.addEventListener("scroll", () => closeCtx(false), { passive: true });
 window.addEventListener("resize", () => closeCtx(false));
 
