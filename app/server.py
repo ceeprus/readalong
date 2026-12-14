@@ -77,7 +77,7 @@ def _default_state():
                          "translate": False, "translate_to": "en", "translate_fallback": "tr",
                          "theme": "warm", "auto_translate": False, "autoplay": True, "focus": True,
                          "font": "serif", "covers": True, "line_height": 1.7, "para_space": 1.15, "width": 34,
-                         "justify": False, "hyphens": False, "auto_update": True},
+                         "justify": False, "hyphens": False, "auto_update": True, "tr_mode": "below"},
             "last_update_check": 0}
 
 
@@ -675,6 +675,8 @@ def settings():
                 s[key] = data[key]
         if data.get("theme") in THEMES:
             s["theme"] = data["theme"]
+        if data.get("tr_mode") in ("below", "replace"):
+            s["tr_mode"] = data["tr_mode"]
         if data.get("font") in ("serif", "sans"):
             s["font"] = data["font"]
         for key in ("auto_translate", "autoplay", "focus", "covers", "justify", "hyphens", "auto_update"):

@@ -70,7 +70,7 @@ Highlights stay with the book. Highlights with a note get a dotted underline; ri
 
 **Sleep timer.** The moon button at the top stops playback after 10 to 90 minutes, or at the end of the chapter. The sound fades out over the last 10 seconds.
 
-**Translating the whole chapter.** The globe button at the top puts a translation under every paragraph, a few paragraphs at a time, so you can read both side by side. Click it again to hide it.
+**Translating the whole chapter.** The globe button at the top translates the chapter sentence by sentence. Pick **Translation under each paragraph** to read both side by side, or **Translation instead of the text** to read only the translation. Either way the translated sentence that matches what is being spoken lights up, and clicking one plays from there. Your choice is remembered; **Turn off** in the same menu brings back the plain text.
 
 **Stats.** The chart button in the library shows how long you listened today, this week and overall, and about how much is left of each book at your speed.
 

@@ -413,7 +413,7 @@ async function openBook(id, startCh, startTime) {
   const t = startTime ?? (pos && ch === pos.chapter ? pos.time : 0);
   $("#book-title").textContent = S.book.title;
   showTab("chapters", false, false);
-  S.trChapter = false; $("#tr-chapter").setAttribute("aria-pressed", "false");
+  S.trChapter = false; clearChapterTranslation(); $("#tr-chapter").setAttribute("aria-pressed", "false");
   $("#search-input").value = ""; $("#search-list").replaceChildren();
   renderChapters();
   showView("player");
@@ -572,11 +572,13 @@ function syncText(jump = false) {
     para?.classList.add("active");
     S.para = para;
   }
+  syncTranslation();
   if (S.follow) scrollToNow(jump);
 }
 
 function scrollToNow(instant) {
-  const span = S.spans[S.now];
+  // with the original text hidden, follow the translated sentence instead
+  const span = S.trChapter && trMode() === "replace" && trNow ? trNow : S.spans[S.now];
   const reader = $("#reader");
   if (!span) return;
   const r = reader.getBoundingClientRect(), b = span.getBoundingClientRect();
@@ -845,13 +847,13 @@ reader.addEventListener("click", (e) => {
   if (isNarrow() && chaptersOpen()) return setChaptersOpen(false); // tap outside closes the drawer
   if (swallowClick) { swallowClick = false; return; } // this click only closed a menu or popup
   clearTimeout(seekTimer);
-  const span = e.target.closest(".cue");
+  const span = e.target.closest(".cue") || e.target.closest(".tr-sent");
   // A double-click selects a word to translate, so its first click must not jump the audio:
   // wait a moment and only seek if no second click and no selection followed.
   if (!span || e.detail > 1 || getSelection().toString()) return;
   seekTimer = setTimeout(() => {
     if (getSelection().toString()) return;
-    const c = S.cues[+span.dataset.i];
+    const c = S.cues[+(span.dataset.i ?? span.dataset.from)];
     audio.currentTime = c.s;
     S.follow = true; $("#follow").hidden = true;
     syncText(true);
@@ -1343,27 +1345,64 @@ $("#sleep").addEventListener("click", (e) => {
 });
 
 // ---------- translate the whole chapter ----------
+// Sentence by sentence, so the translated sentence of the line being spoken lights up too.
+// Mode "below": the translation sits under each paragraph. Mode "replace": it takes the paragraph's place.
 S.trChapter = false;
-const trCache = new Map(); // "book:chapter" -> translations per paragraph
+const trCache = new Map(); // "book:chapter" -> Map(sentence -> {t, to})
+let trNow = null, trPara = null;
+const trMode = () => (S.settings.tr_mode === "replace" ? "replace" : "below");
+
+// A paragraph's sentences, each with the first and last line (cue) it covers.
+function paraSentences(p) {
+  const spans = [...p.querySelectorAll(".cue")];
+  const starts = [];
+  let text = "";
+  for (const s of spans) { starts.push(text.length); text += s.textContent + " "; }
+  const cueAt = (c) => { let k = 0; while (k + 1 < starts.length && starts[k + 1] <= c) k++; return +spans[k].dataset.i; };
+  const out = [];
+  for (const x of new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text)) {
+    const t = x.segment.trim();
+    if (t) out.push({ t, from: cueAt(x.index), to: cueAt(x.index + x.segment.trimEnd().length - 1) });
+  }
+  return out;
+}
+
+function renderTranslated(p, ss, cache) {
+  if (p.nextElementSibling?.classList.contains("tr-para")) return;
+  const to = cache.get(ss[0]?.t)?.to;
+  p.after(el("p", { class: "tr-para", lang: to },
+    ss.flatMap((s) => [el("span", { class: "tr-sent", "data-from": s.from, "data-to": s.to }, cache.get(s.t)?.t || s.t), " "])));
+  p.classList.toggle("tr-hidden", trMode() === "replace");
+}
+
 async function translateChapter() {
   const key = `${S.book.id}:${S.ch}`, ch = S.ch;
   const paras = [...reader.querySelectorAll("p:not(.tr-para)")].filter((p) => p.querySelector(".cue")).slice(0, 400);
-  const done = trCache.get(key) || [];
+  const cache = trCache.get(key) || new Map();
+  trCache.set(key, cache);
+  const stop = () => !S.trChapter || S.ch !== ch; // turned off or moved on
   $("#tr-chapter").classList.add("busy");
   try {
-    for (let i = 0; i < paras.length; i += 12) {
-      if (!S.trChapter || S.ch !== ch) return; // turned off or moved on
-      const slice = paras.slice(i, i + 12);
-      if (done[i] === undefined) {
-        const r = await api("/translate-batch", { method: "POST", body: { texts: slice.map((p) => p.textContent) } });
-        r.translations.forEach((t, k) => { done[i + k] = { t, to: r.to }; });
-        trCache.set(key, done);
+    let i = 0;
+    while (i < paras.length) {
+      if (stop()) return;
+      const group = []; // whole paragraphs, about 40 sentences per request
+      let n = 0;
+      while (i < paras.length && (n === 0 || n < 40)) {
+        const ss = paraSentences(paras[i]);
+        group.push([paras[i], ss]);
+        n += ss.length;
+        i++;
       }
-      if (!S.trChapter || S.ch !== ch) return;
-      slice.forEach((p, k) => {
-        const d = done[i + k];
-        if (d && !(p.nextElementSibling?.classList.contains("tr-para"))) p.after(el("p", { class: "tr-para", lang: d.to }, d.t));
-      });
+      const need = [...new Set(group.flatMap(([, ss]) => ss.map((s) => s.t)))].filter((t) => !cache.has(t));
+      for (let k = 0; k < need.length; k += 40) {
+        const part = need.slice(k, k + 40);
+        const r = await api("/translate-batch", { method: "POST", body: { texts: part } });
+        r.translations.forEach((t, j) => cache.set(part[j], { t, to: r.to }));
+        if (stop()) return;
+      }
+      for (const [p, ss] of group) renderTranslated(p, ss, cache);
+      syncTranslation();
     }
   } catch (e) {
     toast(e.message, "error");
@@ -1371,18 +1410,58 @@ async function translateChapter() {
     $("#tr-chapter").classList.remove("busy");
   }
 }
-function clearChapterTranslation() { for (const p of reader.querySelectorAll(".tr-para")) p.remove(); }
-async function toggleChapterTranslation() {
-  if (!S.trChapter && !S.settings.translate) {
-    const ok = await confirmBox("Turn on translation?", "Translating the chapter sends its text to Google Translate. Nothing else leaves this computer.", "Turn on");
-    if (!ok) return;
-    try { S.settings = await api("/settings", { method: "POST", body: { translate: true } }); } catch (e) { return toast(e.message, "error"); }
-  }
-  S.trChapter = !S.trChapter;
-  $("#tr-chapter").setAttribute("aria-pressed", String(S.trChapter));
-  if (S.trChapter) translateChapter(); else clearChapterTranslation();
+
+// Light up the translated sentence that holds the line being spoken.
+function syncTranslation() {
+  if (!S.trChapter) return;
+  const n = S.now;
+  const tp = S.spans[n]?.parentElement?.nextElementSibling;
+  const isTr = tp?.classList.contains("tr-para");
+  const sent = isTr ? [...tp.querySelectorAll(".tr-sent")].find((s) => +s.dataset.from <= n && n <= +s.dataset.to) || null : null;
+  if (sent !== trNow) { trNow?.classList.remove("now"); sent?.classList.add("now"); trNow = sent; }
+  const para = isTr ? tp : null;
+  if (para !== trPara) { trPara?.classList.remove("active"); para?.classList.add("active"); trPara = para; }
 }
-$("#tr-chapter").addEventListener("click", toggleChapterTranslation);
+
+function clearChapterTranslation() {
+  for (const p of reader.querySelectorAll(".tr-para")) p.remove();
+  for (const p of reader.querySelectorAll(".tr-hidden")) p.classList.remove("tr-hidden");
+  reader.classList.remove("tr-replace");
+  trNow = trPara = null;
+}
+
+async function setTranslationMode(mode) {
+  if (!mode) {
+    S.trChapter = false;
+    clearChapterTranslation();
+  } else {
+    if (!S.settings.translate) {
+      const ok = await confirmBox("Turn on translation?", "Translating the chapter sends its text to Google Translate. Nothing else leaves this computer.", "Turn on");
+      if (!ok) return;
+      try { S.settings = await api("/settings", { method: "POST", body: { translate: true } }); } catch (e) { return toast(e.message, "error"); }
+    }
+    if (mode !== trMode()) { S.settings.tr_mode = mode; saveSetting({ tr_mode: mode }); }
+    reader.classList.toggle("tr-replace", mode === "replace");
+    for (const p of reader.querySelectorAll("p:not(.tr-para)")) {
+      if (p.nextElementSibling?.classList.contains("tr-para")) p.classList.toggle("tr-hidden", mode === "replace");
+    }
+    if (!S.trChapter) { S.trChapter = true; translateChapter(); }
+    syncText(true);
+  }
+  $("#tr-chapter").setAttribute("aria-pressed", String(S.trChapter));
+}
+
+$("#tr-chapter").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  const on = S.trChapter, mode = trMode();
+  openMenu([
+    { label: "Translation under each paragraph", checked: on && mode === "below", run: () => setTranslationMode("below") },
+    { label: "Translation instead of the text", checked: on && mode === "replace", run: () => setTranslationMode("replace") },
+    on ? { sep: true } : null,
+    on ? { label: "Turn off", run: () => setTranslationMode(null) } : null,
+  ], r.right - 290, r.bottom + 4, { returnFocus: e.currentTarget });
+});
+
 
 // ---------- listening stats ----------
 let listened = 0, lastTick = 0;
