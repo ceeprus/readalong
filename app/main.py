@@ -7,9 +7,29 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import server  # noqa: E402
-
 ICON = Path(__file__).parent / "web" / "icon.ico"
+
+
+def fail_at_start(details):
+    """pythonw has no console, so a broken install would otherwise close without a word."""
+    import os
+    log_dir = Path(os.environ.get("APPDATA", Path.home())) / "Readalong"
+    try:
+        log_dir.mkdir(parents=True, exist_ok=True)
+        with open(log_dir / "log.txt", "a", encoding="utf-8") as fh:
+            fh.write(details + "\n")
+    except OSError:
+        pass
+    ctypes.windll.user32.MessageBoxW(
+        None, f"Readalong could not start. Run install.bat -Repair.\n\nDetails are in {log_dir / 'log.txt'}",
+        "Readalong", 0x10)
+
+
+try:
+    import server  # noqa: E402
+except Exception:
+    fail_at_start(traceback.format_exc())
+    sys.exit(1)
 
 
 def quiet_console():
@@ -87,5 +107,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception:
-        server.log(traceback.format_exc())
-        raise
+        fail_at_start(traceback.format_exc())
+        sys.exit(1)

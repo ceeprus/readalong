@@ -7,7 +7,7 @@ Listen to an audiobook and read the words as they're spoken. The current line is
 You don't need the book's text. Readalong listens to the audio with Whisper, a speech recognition model, and writes down what the narrator actually says, with a timestamp for every word. An ebook would drift out of sync, because narrators add intros ("This is a LibriVox recording…"), skip footnotes and misread lines. A transcript of the recording always matches what you hear.
 
 - Works with MP3, M4A, M4B, AAC, FLAC, OGG, OPUS and WAV.
-- Runs on your NVIDIA graphics card: about 1 minute of audio per second, so a 24-hour book takes about half an hour. Without an NVIDIA card it uses the CPU, which is much slower but still works.
+- Runs on your NVIDIA graphics card in batches: about 2 minutes of audio per second, so a 24-hour book takes about 15 minutes. Without an NVIDIA card it uses the CPU, which is much slower but still works.
 - Everything stays on your PC. After the one-time model download, nothing goes online.
 - The text is saved as an `.srt` file next to each chapter, so mpv, VLC and other players can show it too.
 
@@ -25,7 +25,9 @@ Windows 10 or 11.
 
 It downloads about 300 MB, or about 1.3 GB with an NVIDIA card. The first time you make text, the speech model downloads once (1.6 GB).
 
-To update, download the new version over the old folder and run `install.bat` again. To remove it, run `uninstall.bat`. That removes the shortcuts and the environment. Your audiobooks and their text are never touched.
+To update, download the new version over the old folder and run `install.bat` again. If something is damaged (for example the GPU libraries), run `install.bat -Repair` from a command prompt in that folder. It reinstalls every package.
+
+To remove it, close Readalong and run `uninstall.bat`. That removes the shortcuts and the environment. Your audiobooks and their text are never touched.
 
 ## Use
 
@@ -55,7 +57,9 @@ For scripting, or to batch many books without the window:
 .venv\Scripts\python.exe make_subs.py "D:\Audiobooks\Some Book" --lang en
 ```
 
-Or drag a folder onto **`Drop book folder here.bat`**. Options: `--lang`, `--max-words` (line length, default 14), `--model` (default `large-v3-turbo`), `--overwrite`, `--cpu`. Run with `--help` for details.
+Or drag a folder onto **`Drop book folder here.bat`**. A folder whose name contains `&` and no spaces gets cut off by Windows when dropped on a `.bat`. Use the app, or run the command above with the path in quotes.
+
+Options: `--lang`, `--max-words` (line length, default 14), `--batch-size` (default 16, `0` for one chunk at a time), `--model` (default `large-v3-turbo`), `--overwrite`, `--cpu`. Run with `--help` for details. The exit code is 0 when every file worked, 1 when a file failed or nothing matched, and 130 after Ctrl+C.
 
 ## Troubleshooting
 
@@ -64,6 +68,15 @@ See [docs/TUTORIAL.md#troubleshooting](docs/TUTORIAL.md#troubleshooting). The lo
 ## How it works
 
 - `app/transcribe.py` runs [faster-whisper](https://github.com/SYSTRAN/faster-whisper) with word timestamps. Words are grouped into lines at sentence ends, long pauses, or every 14 words. A short punctuated hint, repeated in every 30-second window, keeps most of the text capitalised and punctuated. Whisper sometimes drops a sentence, so afterwards voice detection lists every stretch of speech, and any speech that no line covers is transcribed again on its own and merged in.
+- On an NVIDIA card the first pass decodes 16 chunks at once (`BatchedInferencePipeline`). If the card runs out of memory, for example because a game is using it, the batch is halved down to 2 and then falls back to one chunk at a time. It never leaves a half-written file.
+- Measured on three chapters of a LibriVox recording (RTX 5070 Ti), against the matching chapters of the printed book:
+
+  | | One at a time | Batch 8 | Batch 16 |
+  |---|---|---|---|
+  | 40.6-min chapter | 42 s | 20.3 s | 19.8 s |
+  | Word error rate, 40-min chapter | 1.8% | 2.0% | 2.0% |
+  | Word error rate, 7-min chapter | 7.2% | 7.2% | 7.2% |
+  | Speech with no text | 0 s | 0 s | 0 s |
 - `app/server.py` is a small local web server on `127.0.0.1`, protected by a random token per run. It streams the audio with seek support, serves the text, queues transcription jobs and saves the library and positions in `%APPDATA%\Readalong\state.json`.
 - `app/main.py` opens the window with [pywebview](https://pywebview.flowrl.com/), using Windows' built-in Edge WebView2.
 - `app/web/` is the interface: plain HTML, CSS and JavaScript.

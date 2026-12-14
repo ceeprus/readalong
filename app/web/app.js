@@ -83,7 +83,8 @@ async function loadLibrary() {
   const data = await api("/library");
   S.lib = data.books;
   S.version = data.version;
-  S.settings = data.settings;
+  // keep a text size the user just changed but that is not saved yet
+  S.settings = setTextSize.t ? { ...data.settings, text_size: S.settings.text_size } : data.settings;
   S.inApp = data.in_app;
   S.langs = data.langs;
   applyTextSize();
@@ -136,6 +137,9 @@ function renderLibrary() {
       meta.push(`${total} chapter${total === 1 ? "" : "s"} · `);
       meta.push(missing === 0 ? "text ready" : b.with_text === 0 ? "no text yet" : `text for ${b.with_text} of ${total}`);
       if (pos && b.chapters[pos.chapter]) meta.push(" · ", el("span", { class: "resume" }, `Stopped at ${b.chapters[pos.chapter].name}, ${fmt(pos.time)}`));
+      const bad = S.job.failed?.[b.id];
+      if (bad?.length) meta.push(" · ", el("span", { class: "warn", title: bad.join(", ") },
+        `${bad.length === 1 ? bad[0] : bad.length + " chapters"} couldn't be read`));
     }
 
     const actions = [];
@@ -169,7 +173,14 @@ function renderLibrary() {
     }
     list.append(row);
   }
-  if (focused) list.querySelector(`[data-focus-key="${focused}"]`)?.focus();
+  if (focused) {
+    // a button can turn into its counterpart (Make text <-> Stop); keep focus on the same row
+    const [kind, ...rest] = focused.split("-");
+    const id = rest.join("-");
+    const byKey = (k) => list.querySelector(`[data-focus-key="${k}"]`);
+    const target = byKey(focused) || byKey(`${{ make: "cancel", cancel: "make" }[kind]}-${id}`) || byKey(`open-${id}`);
+    (target || (document.activeElement === document.body ? list.querySelector(".book-title") || $("#add-book-empty") : null))?.focus();
+  }
 }
 
 // Update only the progress numbers in place, so the bar animates instead of being rebuilt.
@@ -194,9 +205,9 @@ function patchProgress() {
 
 async function addPath(path) {
   try {
-    const { book } = await api("/books", { method: "POST", body: { path } });
+    const { book, existed } = await api("/books", { method: "POST", body: { path } });
     await loadLibrary();
-    toast(`Added ${book.title}`);
+    toast(existed ? `${book.title} is already in your library` : `Added ${book.title}`);
     return true;
   } catch (e) { toast(e.message, "error"); return false; }
 }
@@ -206,7 +217,7 @@ async function addBook() {
   try {
     const r = await api("/pick-folder", { method: "POST" });
     if (r.unsupported) return showPathForm();
-    if (r.book) { await loadLibrary(); toast(`Added ${r.book.title}`); }
+    if (r.book) { await loadLibrary(); toast(r.existed ? `${r.book.title} is already in your library` : `Added ${r.book.title}`); }
   } catch (e) { toast(e.message, "error"); }
 }
 
@@ -218,12 +229,21 @@ function showPathForm() {
 async function removeBook(b) {
   const ok = await confirmBox(`Remove ${b.title}?`, "It leaves the library. The audio files and their text stay on your disk.", "Remove");
   if (!ok) return;
+  const idx = S.lib.findIndex((x) => x.id === b.id);
   try { await api("/books/" + b.id, { method: "DELETE" }); await loadLibrary(); }
-  catch (e) { toast(e.message, "error"); }
+  catch (e) { return toast(e.message, "error"); }
+  // focus the row that took its place, or the add button when the library is now empty
+  const next = $("#books").children[Math.min(idx, $("#books").children.length - 1)];
+  (next?.querySelector(".book-title") || $("#add-book-empty")).focus();
 }
 
 async function startJob(id) {
-  try { S.job = await api(`/books/${id}/transcribe`, { method: "POST" }); refreshJobViews(true); pollSoon(); }
+  try {
+    S.job = await api(`/books/${id}/transcribe`, { method: "POST" });
+    refreshJobViews(true);
+    if (!$("#player").hidden) $("#play").focus(); // the button that was clicked is gone from the page
+    pollSoon();
+  }
   catch (e) { toast(e.message, "error"); }
 }
 async function cancelJob(id) {
@@ -283,7 +303,10 @@ async function openBook(id, startCh, startTime) {
 async function refreshBook() {
   if (!S.book) return;
   let fresh;
-  try { fresh = await api("/books/" + S.book.id); } catch { return; }
+  try { fresh = await api("/books/" + S.book.id); } catch (e) {
+    if (/not found/i.test(e.message)) { toast("This book was removed from the library.", "error"); backToLibrary(); }
+    return;
+  }
   const hadText = S.book.chapters[S.ch]?.has_text;
   S.book = fresh;
   renderChapters();
@@ -294,7 +317,10 @@ function renderChapters() {
   const list = $("#chapter-list");
   list.replaceChildren(...S.book.chapters.map((c) =>
     el("li", {}, el("button", { class: "chapter", "aria-current": c.i === S.ch ? "true" : "false",
-      onclick: () => { if (isNarrow()) setChaptersOpen(false); loadChapter(c.i, 0, !audio.paused); } },
+      onclick: () => {
+        if (isNarrow()) { setChaptersOpen(false); $("#play").focus(); } // the drawer closes, so move focus out of it
+        loadChapter(c.i, 0, !audio.paused);
+      } },
       el("span", { class: "num" }, String(c.i + 1)),
       el("span", { class: "name", title: c.file }, prettyName(c.name)),
       el("span", { class: "state", title: c.has_text ? "Has text" : "No text yet" }, c.has_text ? icon("check") : "no text")))));
@@ -305,7 +331,10 @@ function renderChapterJob() {
   const box = $("#chapter-job");
   const j = jobFor(S.book.id);
   box.hidden = !j;
-  if (!j) return;
+  if (!j) {
+    if ($("#reader .notext")) renderNoText(); // job ended or was stopped: offer the button again
+    return;
+  }
   const [left, right] = jobLine(j, false);
   box.replaceChildren(el("div", {}, left + (right ? " · " + right : "")), j.state === "error" ? null : progressBar(j));
   const nt = $("#reader .notext");
@@ -326,7 +355,10 @@ async function loadChapter(i, t = 0, play = true) {
   audio.playbackRate = S.settings.speed || 1;
   const seq = ++loadSeq; // a quick chapter switch must not apply the previous chapter's resume time
   audio.addEventListener("loadedmetadata", () => {
-    if (seq === loadSeq && t > 0 && t < audio.duration - 1) audio.currentTime = t;
+    if (seq !== loadSeq) return;
+    // saved at the very end of a chapter: resume at the start of the next one instead of replaying
+    if (t > 0 && t >= audio.duration - 1 && i < S.book.chapters.length - 1) return loadChapter(i + 1, 0, false);
+    if (t > 0 && t < audio.duration - 1) audio.currentTime = t;
     updateTime();
   }, { once: true });
   setMediaSession();
@@ -355,7 +387,7 @@ async function loadText(i) {
   });
   frag.append(p);
   reader.replaceChildren(frag);
-  reader.scrollTop = 0;
+  quietScroll(() => { reader.scrollTop = 0; });
   syncText(true);
 }
 
@@ -408,6 +440,13 @@ function scrollToNow(instant) {
   scrollEndTimer = setTimeout(() => { programmaticScroll = false; }, instant ? 50 : 700);
 }
 let programmaticScroll = false, scrollEndTimer = null;
+// Scroll the reader without it counting as the user scrolling away.
+function quietScroll(fn) {
+  programmaticScroll = true;
+  fn();
+  clearTimeout(scrollEndTimer);
+  scrollEndTimer = setTimeout(() => { programmaticScroll = false; }, 50);
+}
 
 function stopFollowing() {
   if (!S.cues.length || !S.follow) return;
@@ -434,6 +473,7 @@ function updateTime() {
     if (+$("#seek").value !== v) $("#seek").value = v;
     $("#seek").style.setProperty("--p", v / 10 + "%");
   }
+  $("#seek").setAttribute("aria-valuetext", `${fmt(t)} of ${fmt(d)}`);
 }
 
 function setPlaying(on) {
@@ -448,7 +488,7 @@ function skip(sec) { if (!audio.duration) return; audio.currentTime = Math.max(0
 function setSpeed(v) {
   S.settings.speed = v;
   audio.playbackRate = v;
-  $("#speed").textContent = (Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")) + "×";
+  showSpeed(v);
   api("/settings", { method: "POST", body: { speed: v } }).catch(() => {});
 }
 function stepSpeed(dir) {
@@ -457,18 +497,28 @@ function stepSpeed(dir) {
   setSpeed(SPEEDS[next]);
 }
 
+function showSpeed(v) {
+  const label = (Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")) + "×";
+  $("#speed").textContent = label;
+  $("#speed").setAttribute("aria-label", `Playback speed ${label}`);
+}
 function applyTextSize() {
-  document.documentElement.style.setProperty("--text-size", S.settings.text_size + "px");
-  $("#size-out").textContent = S.settings.text_size + " px";
-  $("#text-size").value = S.settings.text_size;
-  $("#speed").textContent = (S.settings.speed || 1) + "×";
+  const px = S.settings.text_size;
+  document.documentElement.style.setProperty("--text-size", px + "px");
+  $("#size-out").textContent = px + " px";
+  $("#text-size").value = px;
+  $("#text-size").style.setProperty("--p", ((px - 14) / (36 - 14)) * 100 + "%");
+  showSpeed(S.settings.speed || 1);
 }
 function setTextSize(px) {
   S.settings.text_size = Math.max(14, Math.min(36, px));
   applyTextSize();
   if (S.follow) scrollToNow(true);
   clearTimeout(setTextSize.t);
-  setTextSize.t = setTimeout(() => api("/settings", { method: "POST", body: { text_size: S.settings.text_size } }).catch(() => {}), 400);
+  setTextSize.t = setTimeout(() => {
+    setTextSize.t = null;
+    api("/settings", { method: "POST", body: { text_size: S.settings.text_size } }).catch(() => {});
+  }, 400);
 }
 
 let lastSaved = 0;
@@ -495,10 +545,13 @@ function setMediaSession() {
 function backToLibrary() {
   savePosition();
   audio.pause();
+  const was = S.book?.id;
   S.book = null;
   audio.removeAttribute("src"); audio.load();
   showView("library");
-  loadLibrary().catch((e) => toast(e.message, "error"));
+  loadLibrary()
+    .then(() => ($(`[data-focus-key="title-${was}"]`) || $("#add-book-empty"))?.focus()) // land on the book you left
+    .catch((e) => toast(e.message, "error"));
 }
 
 function setChaptersOpen(open) {
@@ -558,6 +611,15 @@ reader.addEventListener("click", (e) => {
   if (audio.paused) audio.play().catch(() => {});
 });
 for (const ev of ["wheel", "touchmove"]) reader.addEventListener(ev, stopFollowing, { passive: true });
+// Keyboard scrolling of the text counts as reading ahead too. (A plain scroll listener would also
+// fire for layout changes such as a window resize, which must not turn following off.)
+reader.addEventListener("keydown", (e) => { if (["PageDown", "PageUp", "Home", "End"].includes(e.key)) stopFollowing(); });
+// Keep the current line in view when the window or text size changes the layout.
+new ResizeObserver(() => { if (S.follow && S.cues.length) scrollToNow(true); }).observe(reader);
+// The chapter list switches between drawer and sidebar at 860 px: keep aria-expanded truthful.
+matchMedia("(max-width: 860px)").addEventListener("change", () => {
+  if (S.book) $("#toggle-chapters").setAttribute("aria-expanded", String(chaptersOpen()));
+});
 reader.addEventListener("pointerdown", (e) => { if (e.offsetX > reader.clientWidth) stopFollowing(); }); // scrollbar
 
 $("#add-book").addEventListener("click", addBook);
@@ -579,16 +641,22 @@ $("#open-settings").addEventListener("click", () => {
 });
 $("#lang").addEventListener("change", (e) => api("/settings", { method: "POST", body: { lang: e.target.value } }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error")));
 $("#text-size").addEventListener("input", (e) => setTextSize(+e.target.value));
-for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); }); // click outside closes
+// A click on the backdrop closes a dialog. The backdrop click targets the dialog itself, and so does
+// a click in its padding, so check the position against the dialog's box.
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => {
+  if (e.target !== d) return;
+  const r = d.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+});
 
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
+  if (e.ctrlKey || e.altKey || e.metaKey) return; // leave browser and system shortcuts alone
   const typing = e.target.matches("input[type=text], select, textarea");
   if (typing) { if (e.key === "Escape") $("#path-form").hidden = true; return; }
   if ($("#player").hidden) return;
-  const onButton = e.target.matches("button, input[type=range]");
   switch (e.key) {
-    case " ": if (onButton && e.target.id !== "play") return; e.preventDefault(); togglePlay(); break;
+    case " ": e.preventDefault(); togglePlay(); break; // always play/pause, never re-press a focused button
     case "ArrowLeft": if (e.target.type === "range") return; e.preventDefault(); e.shiftKey ? loadChapter(S.ch - 1, 0, !audio.paused) : skip(-5); break;
     case "ArrowRight": if (e.target.type === "range") return; e.preventDefault(); e.shiftKey ? loadChapter(S.ch + 1, 0, !audio.paused) : skip(5); break;
     case "[": stepSpeed(-1); break;

@@ -153,5 +153,155 @@ class Api(unittest.TestCase):
         self.assertEqual(self.call("/api/jobs/cancel", {})[1]["state"], "idle")
 
 
+class Fixes(unittest.TestCase):
+    """Regression tests for bugs found in review."""
+
+    def test_srt_paths_same_stem(self):
+        a, b, c = Path("d/ch1.mp3"), Path("d/ch1.m4a"), Path("d/ch2.mp3")
+        self.assertEqual(tr.srt_paths([a, b, c]), {a: Path("d/ch1.mp3.srt"), b: Path("d/ch1.m4a.srt"), c: Path("d/ch2.srt")})
+
+    def test_merge_clips_never_overlap(self):
+        self.assertEqual(tr.merge_clips([(1, 2), (2.6, 3), (10, 11)], 100), [0.5, 3.5, 9.5, 11.5])
+
+    def test_parse_srt_missing_blank_line(self):
+        text = "1\n00:00:01,000 --> 00:00:02,000\nA\n2\n00:00:03,000 --> 00:00:04,000\nB\n"
+        self.assertEqual(tr.parse_srt(text), [(1.0, 2.0, "A"), (3.0, 4.0, "B")])
+
+    def test_batched_oom_halves_then_goes_sequential(self):
+        import faster_whisper
+        tried = []
+
+        class FakePipe:
+            def __init__(self, model):
+                pass
+
+            def transcribe(self, samples, batch_size, **kw):
+                tried.append(batch_size)
+                raise RuntimeError("CUDA failed with error out of memory")
+
+        seg = NS(words=words(" Hello.", " Done."))
+        model = NS(model=NS(device="cuda"),
+                   transcribe=lambda samples, **kw: (iter([seg]), NS(language="en", duration=2)))
+        real = faster_whisper.BatchedInferencePipeline
+        faster_whisper.BatchedInferencePipeline = FakePipe
+        try:
+            cues, _ = tr.first_pass(model, None, "en", 14, lambda s, lo, span: s, 16)
+        finally:
+            faster_whisper.BatchedInferencePipeline = real
+        self.assertEqual(tried, [16, 8, 4, 2])
+        self.assertEqual([t for *_, t in cues], ["Hello.", "Done."])
+
+    def test_other_errors_are_not_swallowed(self):
+        import faster_whisper
+
+        class Broken:
+            def __init__(self, model):
+                pass
+
+            def transcribe(self, *a, **kw):
+                raise RuntimeError("bad file")
+
+        real = faster_whisper.BatchedInferencePipeline
+        faster_whisper.BatchedInferencePipeline = Broken
+        try:
+            with self.assertRaisesRegex(RuntimeError, "bad file"):
+                tr.first_pass(NS(model=NS(device="cuda")), None, "en", 14, lambda s, lo, span: s, 16)
+        finally:
+            faster_whisper.BatchedInferencePipeline = real
+
+    def test_state_file_that_is_not_an_object(self):
+        server.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        saved = server.STATE_FILE.read_text(encoding="utf-8") if server.STATE_FILE.exists() else None
+        try:
+            server.STATE_FILE.write_text("[]", encoding="utf-8")
+            self.assertEqual(server.load_state()["books"], [])
+        finally:
+            if saved is not None:
+                server.STATE_FILE.write_text(saved, encoding="utf-8")
+
+    def test_empty_path_is_refused(self):
+        self.assertEqual(server.add_book("  ")[1], "That folder doesn't exist.")
+        self.assertEqual(server.add_book('""')[1], "That folder doesn't exist.")
+
+
+class JobQueue(unittest.TestCase):
+    """The job thread with a fake transcriber: no model, no GPU."""
+
+    def setUp(self):
+        self.real = tr.transcribe_file
+        self.root = Path(tempfile.mkdtemp())
+        server.jobs = self.jobs = server.Jobs()
+        self.jobs.model, self.jobs.device = object(), "GPU"
+
+    def tearDown(self):
+        tr.transcribe_file = self.real
+
+    def book(self, name, files):
+        d = self.root / name
+        d.mkdir()
+        for f in files:
+            (d / f).write_bytes(b"x")
+        return server.add_book(d)[0]["id"], d
+
+    def wait_idle(self):
+        import time
+        for _ in range(200):
+            if self.jobs.thread is None:
+                return
+            time.sleep(0.02)
+        self.fail("job thread did not finish")
+
+    def test_bad_chapter_is_skipped_and_next_book_still_runs(self):
+        def fake(model, audio, *a, out=None, **kw):
+            if "broken" in audio.name:
+                raise ValueError("Invalid data")
+            Path(out).write_text("1\n00:00:00,000 --> 00:00:01,000\nok\n", encoding="utf-8")
+        tr.transcribe_file = fake
+        a, da = self.book("A", ["01 broken.mp3", "02 good.mp3"])
+        b, db = self.book("B", ["01.mp3"])
+        self.jobs.enqueue(a)
+        self.jobs.enqueue(b)
+        self.wait_idle()
+        self.assertTrue((da / "02 good.srt").exists())
+        self.assertTrue((db / "01.srt").exists())
+        self.assertEqual(self.jobs.snapshot()["failed"], {a: ["01 broken"]})
+
+    def test_stop_does_not_leak_into_the_next_book(self):
+        import threading
+        release = threading.Event()
+
+        def fake(model, audio, *a, out=None, should_stop=None, **kw):
+            if audio.parent.name == "A":
+                self.jobs.cancel(self.a)  # Stop lands after the last stop check of A's only chapter
+                release.wait(1)
+            Path(out).write_text("1\n00:00:00,000 --> 00:00:01,000\nok\n", encoding="utf-8")
+        tr.transcribe_file = fake
+        self.a, da = self.book("A", ["a1.mp3"])
+        b, db = self.book("B", ["b1.mp3"])
+        self.jobs.enqueue(self.a)
+        self.jobs.enqueue(b)
+        release.set()
+        self.wait_idle()
+        self.assertTrue((db / "b1.srt").exists())
+
+
+class Hardening(Api):
+    """HTTP checks that reuse the Api test server."""
+
+    def test_flow(self):
+        pass  # covered by Api
+
+    def test_foreign_host_is_refused(self):
+        code, _, _ = self.call("/", token=False, headers={"Host": "attacker.example"})
+        self.assertEqual(code, 403)
+
+    def test_bad_position_is_refused(self):
+        bid = self.call("/api/books", {"path": str(self.book)})[1]["book"]["id"]
+        self.assertEqual(self.call(f"/api/books/{bid}/position", {"chapter": 0, "time": "nan"})[0], 400)
+        again = self.call("/api/books", {"path": str(self.book)})[1]
+        self.assertTrue(again["existed"])
+        self.call(f"/api/books/{bid}", method="DELETE")
+
+
 if __name__ == "__main__":
     unittest.main()

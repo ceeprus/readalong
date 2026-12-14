@@ -1,6 +1,7 @@
 """Local HTTP backend for the Readalong window. Listens on 127.0.0.1 only, with a per-run token."""
 import hashlib
 import json
+import math
 import mimetypes
 import os
 import secrets
@@ -49,6 +50,8 @@ def _default_state():
 def load_state():
     try:
         data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("settings", {}), dict):
+            return _default_state()
         base = _default_state()
         base.update({k: data[k] for k in base if k in data})
         base["settings"] = {**_default_state()["settings"], **data.get("settings", {})}
@@ -91,13 +94,16 @@ def chapters(book):
 
 def add_book(path):
     """Add a folder (or the folder of a file) to the library. Returns (book, error)."""
-    p = Path(str(path).strip().strip('"'))
+    raw = str(path or "").strip().strip('"').strip()
+    if not raw:
+        return None, "That folder doesn't exist."  # Path("") would mean the current folder
+    p = Path(raw)
     if p.is_file():
         p = p.parent
     if not p.is_dir():
         return None, "That folder doesn't exist."
     if not tr.audio_files(p):
-        return None, "No audio files in that folder (looked for MP3, M4A, M4B, FLAC, OGG, OPUS, WAV)."
+        return None, "No audio files in that folder (looked for MP3, M4A, M4B, AAC, FLAC, OGG, OPUS, WAV)."
     bid = book_id(p)
     with lock:
         for b in state["books"]:
@@ -129,12 +135,18 @@ def chapter_labels(stems):
     return out
 
 
+def names(files, folder):
+    """Chapter names from paths inside the book, so Disk 1\\Track01 and Disk 2\\Track01 differ."""
+    return [str(f.relative_to(folder).with_suffix("")).replace("\\", " / ") for f in files]
+
+
 def book_info(book):
-    files = chapters(book)
     folder = Path(book["path"])
-    labels = chapter_labels([f.stem for f in files])
+    files = chapters(book)
+    labels = chapter_labels(names(files, folder))
+    srt = tr.srt_paths(files)
     chs = [{"i": i, "name": labels[i], "file": str(f.relative_to(folder)),
-            "has_text": f.with_suffix(".srt").exists()} for i, f in enumerate(files)]
+            "has_text": srt[f].exists()} for i, f in enumerate(files)]
     return {"id": book["id"], "title": folder.name.replace("_", " ").strip() or folder.name, "path": book["path"], "exists": folder.is_dir(),
             "chapters": chs, "with_text": sum(c["has_text"] for c in chs),
             "position": state["positions"].get(book["id"])}
@@ -148,12 +160,13 @@ class Jobs:
         self.stop = threading.Event()
         self.model = None
         self.device = None
-        self.thread = None
+        self.thread = None  # None whenever no worker runs; set and cleared under the lock
         self.status = {"state": "idle"}
+        self.failed = {}  # book id -> chapter names that could not be transcribed
 
     def snapshot(self):
         with lock:
-            return {**self.status, "queue": list(self.queue)}
+            return {**self.status, "queue": list(self.queue), "failed": dict(self.failed)}
 
     def set(self, **kw):
         with lock:
@@ -161,10 +174,11 @@ class Jobs:
 
     def enqueue(self, bid):
         with lock:
-            if bid not in self.queue and self.status.get("book_id") != bid:
-                self.queue.append(bid)
-            if not self.thread or not self.thread.is_alive():
-                self.stop.clear()
+            running = self.thread is not None and self.status.get("book_id") == bid and not self.stop.is_set()
+            if bid not in self.queue and not running:
+                self.queue.append(bid)  # also re-queues a book whose Stop is still pending
+            self.failed.pop(bid, None)
+            if self.thread is None:
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
 
@@ -176,7 +190,7 @@ class Jobs:
             if bid is None:
                 self.queue.clear()
             if bid is None or self.status.get("book_id") == bid:
-                if self.thread and self.thread.is_alive():
+                if self.thread is not None:
                     self.stop.set()
                 elif self.status.get("state") == "error":
                     self.status = {"state": "idle"}
@@ -185,33 +199,32 @@ class Jobs:
         while True:
             with lock:
                 if not self.queue:
-                    if self.status.get("state") not in ("error",):
+                    if self.status.get("state") != "error":
                         self.status = {"state": "idle"}
+                    self.thread = None  # decided under the lock, so enqueue never misses a wakeup
                     return
                 bid = self.queue.pop(0)
+                self.stop.clear()  # a Stop meant for the previous book must not cancel this one
+                self.status = {"state": "loading", "book_id": bid}
             try:
                 self.do_book(bid)
             except tr.Cancelled:
                 with lock:
                     self.status = {"state": "idle"}
-                    self.stop.clear()
-                bump()
-            except Exception as e:  # report to the UI instead of dying silently
+            except Exception as e:  # the engine itself failed: report it, keep the queue going
                 log(traceback.format_exc())
                 self.set(state="error", message=friendly_error(e), book_id=bid)
-                with lock:
-                    self.queue.clear()
-                return
+            bump()
 
     def do_book(self, bid):
         book = next((b for b in state["books"] if b["id"] == bid), None)
         if not book:
             return
         files = chapters(book)
-        label = dict(zip(files, chapter_labels([f.stem for f in files])))
-        todo = [f for f in files if not f.with_suffix(".srt").exists()]
+        label = dict(zip(files, chapter_labels(names(files, Path(book["path"])))))
+        srt = tr.srt_paths(files)
+        todo = [f for f in files if not srt[f].exists()]
         if not todo:
-            bump()
             return
         title = Path(book["path"]).name
         sizes = [f.stat().st_size or 1 for f in todo]
@@ -221,15 +234,17 @@ class Jobs:
 
         if self.model is None:
             downloading = not tr.model_is_downloaded()
-            self.status = {**base, "state": "downloading" if downloading else "loading"}
+            with lock:
+                self.status = {**base, "state": "downloading" if downloading else "loading"}
             self.model, self.device = tr.load_model()
         if self.stop.is_set():
             raise tr.Cancelled
 
         started = time.time()
         done_bytes = 0
+        failed, last_error = [], None
         for n, (f, size) in enumerate(zip(todo, sizes)):
-            if f.with_suffix(".srt").exists():  # made by another tool meanwhile
+            if srt[f].exists():  # made by another tool meanwhile
                 done_bytes += size
                 continue
 
@@ -241,14 +256,26 @@ class Jobs:
                          fraction=frac, overall=overall, eta=eta)
 
             with lock:
-                self.status = {**base, **{k: v for k, v in self.status.items() if k in ("overall", "eta")},
-                               "state": "running", "device": self.device, "done": n, "chapter": label[f],
-                               "fraction": 0.0}
-            tr.transcribe_file(self.model, f, state["settings"].get("lang") or None,
-                               on_progress=progress, should_stop=self.stop.is_set)
+                keep = {k: self.status[k] for k in ("overall", "eta") if k in self.status and n > 0}
+                self.status = {**base, **keep, "state": "running", "device": self.device, "done": n,
+                               "chapter": label[f], "fraction": 0.0}
+            try:
+                tr.transcribe_file(self.model, f, state["settings"].get("lang") or None,
+                                   on_progress=progress, should_stop=self.stop.is_set, out=srt[f])
+            except tr.Cancelled:
+                raise
+            except Exception as e:  # one unreadable chapter must not block the rest of the book
+                log(f"{f}: " + traceback.format_exc())
+                failed.append(label[f])
+                last_error = e
             done_bytes += size
             bump()
-        self.set(done=len(todo), overall=1.0, fraction=1.0, eta=0)
+        with lock:
+            if failed:
+                self.failed[bid] = failed
+            self.status.update(done=len(todo), overall=1.0, fraction=1.0, eta=0)
+        if failed and len(failed) == len(todo):
+            raise last_error  # nothing worked: most likely the engine, not the files
 
 
 def friendly_error(e):
@@ -256,7 +283,7 @@ def friendly_error(e):
     if "out of memory" in text.lower():
         return "The graphics card ran out of memory. Close games or other GPU apps and try again."
     if "cublas" in text.lower() or "cudnn" in text.lower():
-        return "The GPU libraries didn't load. Run install.bat again to repair them."
+        return "The GPU libraries didn't load. Run install.bat -Repair from a command prompt in the Readalong folder."
     if isinstance(e, OSError) and ("connection" in text.lower() or "resolve" in text.lower()):
         return "Couldn't download the speech model. Check the internet connection and try again."
     return f"Transcription stopped: {text[:200]}"
@@ -269,6 +296,9 @@ jobs = Jobs()
 
 @app.hook("before_request")
 def check_token():
+    host = bottle.request.get_header("Host", "").rsplit(":", 1)[0].strip("[]").lower()
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        bottle.abort(403, "Bad host")
     path = bottle.request.path
     if path.startswith("/api/"):
         given = bottle.request.headers.get("X-Token") or bottle.request.query.get("t")
@@ -306,9 +336,9 @@ def web_file(name):
 @app.get("/api/library")
 def library():
     with lock:
-        books = [book_info(b) for b in state["books"]]
-        return {"books": books, "settings": state["settings"], "langs": LANGS, "version": lib_version,
-                "in_app": window is not None}
+        listed, settings_now, version = list(state["books"]), dict(state["settings"]), lib_version
+    return {"books": [book_info(b) for b in listed], "settings": settings_now, "langs": LANGS,
+            "version": version, "in_app": window is not None}
 
 
 @app.post("/api/books")
@@ -340,6 +370,11 @@ def chapter_file(bid, i):
     return files[i]
 
 
+def subtitle_file(bid, i):
+    f = chapter_file(bid, i)
+    return tr.srt_paths(chapters(find_book(bid)))[f]
+
+
 @app.get("/api/books/<bid>/audio/<i:int>")
 def audio(bid, i):
     f = chapter_file(bid, i)
@@ -349,7 +384,7 @@ def audio(bid, i):
 
 @app.get("/api/books/<bid>/text/<i:int>")
 def text(bid, i):
-    srt = chapter_file(bid, i).with_suffix(".srt")
+    srt = subtitle_file(bid, i)
     if not srt.exists():
         return {"cues": None}
     cues = tr.parse_srt(srt.read_text(encoding="utf-8", errors="replace"))
@@ -359,9 +394,15 @@ def text(bid, i):
 @app.post("/api/books/<bid>/position")
 def position(bid):
     data = body()
+    try:
+        chapter, at = int(data.get("chapter", 0)), float(data.get("time", 0))
+    except (TypeError, ValueError):
+        bottle.abort(400, "Bad position")
+    if not math.isfinite(at) or at < 0:
+        bottle.abort(400, "Bad position")
     with lock:
         find_book(bid)
-        state["positions"][bid] = {"chapter": int(data.get("chapter", 0)), "time": float(data.get("time", 0)),
+        state["positions"][bid] = {"chapter": chapter, "time": at,
                                    "at": time.time()}
         save_state()
     return {"ok": True}
@@ -416,11 +457,13 @@ def pick_folder():
 
 
 def _add_response(path):
+    with lock:
+        before = {b["id"] for b in state["books"]}
     book, err = add_book(path)
     if err:
         bottle.response.status = 400
         return {"error": err}
-    return {"book": book_info(book)}
+    return {"book": book_info(book), "existed": book["id"] in before}
 
 
 @app.post("/api/reveal")

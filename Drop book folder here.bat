@@ -5,7 +5,17 @@ if "%~1"=="" (
   pause
   exit /b
 )
+if not exist "%~dp0.venv\Scripts\python.exe" (
+  echo Readalong is not installed yet. Run install.bat first.
+  pause
+  exit /b 1
+)
 "%~dp0.venv\Scripts\python.exe" "%~dp0make_subs.py" %*
-echo.
-echo Done. Play with: mpv --force-window=yes "folder"
+if errorlevel 1 (
+  echo.
+  echo Something failed, see the messages above.
+) else (
+  echo.
+  echo Done. The .srt files are next to the audio files.
+)
 pause

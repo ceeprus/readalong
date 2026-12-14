@@ -120,13 +120,65 @@ def replace_span(cues, found):
     return sorted(keep + found)
 
 
-def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, should_stop=None):
-    """Write <audio>.srt next to the file. on_progress(fraction) is called as text comes in.
+BATCH_SIZE = 16  # measured on an RTX 5070 Ti: 2x faster than sequential, no gain above 16
+
+
+def is_oom(e):
+    return "out of memory" in str(e).lower()
+
+
+def srt_paths(files):
+    """Subtitle path for each audio file: name.srt, or name.ext.srt when two files share a name."""
+    from collections import Counter
+    files = [Path(f) for f in files]
+    count = Counter(f.with_suffix("") for f in files)
+    return {f: f.with_name(f.name + ".srt") if count[f.with_suffix("")] > 1 else f.with_suffix(".srt")
+            for f in files}
+
+
+def merge_clips(gaps, duration, pad=0.5):
+    """Pad gaps and merge any that then overlap; clip_timestamps must not overlap."""
+    out = []
+    for a, b in gaps:
+        a, b = max(0.0, a - pad), min(duration, b + pad)
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [x for a, b in out for x in (a, b)]
+
+
+def first_pass(model, samples, lang, max_words, watched, batch_size):
+    """Whole-file pass. Batched on the GPU; on out-of-memory, halve the batch, then go sequential."""
+    on_gpu = getattr(getattr(model, "model", None), "device", "cpu") == "cuda"
+    size = batch_size if on_gpu else 0
+    while True:
+        try:
+            if size >= 2:
+                from faster_whisper import BatchedInferencePipeline
+                segments, info = BatchedInferencePipeline(model).transcribe(
+                    samples, language=lang, vad_filter=True, word_timestamps=True,
+                    hotwords=PROMPT, batch_size=size)
+            else:
+                # Not conditioning on earlier text stops errors snowballing (lost punctuation, loops);
+                # hotwords repeat the punctuated example in every 30 s window.
+                segments, info = model.transcribe(samples, language=lang, vad_filter=True, word_timestamps=True,
+                                                  condition_on_previous_text=False, hotwords=PROMPT)
+            return list(lines(watched(segments, 0, 0.95), max_words)), info
+        except Exception as e:
+            if not is_oom(e) or size < 2:
+                raise
+            size = size // 2 if size >= 4 else 0  # 16 -> 8 -> 4 -> 2 -> sequential
+
+
+def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, should_stop=None,
+                    out=None, batch_size=BATCH_SIZE):
+    """Write the .srt for one audio file. on_progress(fraction) is called as text comes in.
 
     Pass 1 transcribes the whole file. Whisper sometimes drops a sentence or two, so voice
     detection then finds speech that no line covers, and up to two more passes transcribe
-    only those spots. The .srt appears only when complete, so a crash or cancel never
-    leaves a half file.
+    only those spots (the second without the style hint, which can itself cause a skip).
+    The .srt appears only when complete, so a crash or cancel never leaves a half file.
     """
     from faster_whisper.audio import decode_audio
     from faster_whisper.vad import VadOptions, get_speech_timestamps
@@ -144,30 +196,25 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
             yield seg
             report(lo + span * min(seg.end / duration, 1.0))
 
-    # Not conditioning on earlier text stops errors from snowballing (lost punctuation, loops);
-    # hotwords repeat the punctuated example in every 30 s window.
-    segments, info = model.transcribe(samples, language=lang, vad_filter=True, word_timestamps=True,
-                                      condition_on_previous_text=False, hotwords=PROMPT)
-    cues = list(lines(watched(segments, 0, 0.95), max_words))
+    cues, info = first_pass(model, samples, lang, max_words, watched, batch_size)
     lang = lang or info.language
 
     speech = [(s["start"] / SR, s["end"] / SR)
               for s in get_speech_timestamps(samples, VadOptions(min_silence_duration_ms=500))]
-    for _ in range(2):
+    for hint in (PROMPT, None):
         gaps = speech_gaps(speech, cues)
         if not gaps:
             break
-        clips = [x for a, b in gaps for x in (max(0.0, a - 0.5), min(duration, b + 0.5))]
-        extra, _ = model.transcribe(samples, language=lang, word_timestamps=True, clip_timestamps=clips,
-                                    condition_on_previous_text=False, hotwords=PROMPT)
+        extra, _ = model.transcribe(samples, language=lang, word_timestamps=True,
+                                    clip_timestamps=merge_clips(gaps, duration),
+                                    condition_on_previous_text=False, hotwords=hint)
         found = [c for c in lines(watched(extra, 0.95, 0), max_words)
                  if any(a - 0.5 <= (c[0] + c[1]) / 2 <= b + 0.5 for a, b in gaps)]
-        if not found:
-            break
-        cues = replace_span(cues, found)
+        if found:
+            cues = replace_span(cues, found)
 
-    out = path.with_suffix(".srt")
-    tmp = out.with_suffix(".srt.part")
+    out = Path(out) if out else path.with_suffix(".srt")
+    tmp = out.with_name(out.name + ".part")
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             for n, (t0, t1, text) in enumerate(cues, 1):
@@ -185,20 +232,27 @@ _CUE = re.compile(_TIME + r"\s*-->\s*" + _TIME)
 
 
 def parse_srt(text):
-    """Return [(start, end, text)] from SRT text. Tolerates extra blank lines and dot decimals."""
+    """Return [(start, end, text)] from SRT text. Each timing line starts a new cue, so a missing
+    blank line between cues is tolerated; so are dot decimals and a byte-order mark."""
     def sec(h, m, s, ms):
         return int(h) * 3600 + int(m) * 60 + int(s) + int(ms.ljust(3, "0")[:3]) / 1000
 
-    cues = []
-    for block in re.split(r"\r?\n\s*\r?\n", text.lstrip("\ufeff")):
-        rows = block.strip().splitlines()
-        for i, row in enumerate(rows):
-            m = _CUE.search(row)
-            if m:
-                body = " ".join(r.strip() for r in rows[i + 1:] if r.strip())
-                if body:
-                    cues.append((sec(*m.groups()[:4]), sec(*m.groups()[4:]), body))
-                break
+    rows = text.lstrip("\ufeff").splitlines()
+    cues, cur = [], None
+    for i, row in enumerate(rows):
+        m = _CUE.search(row)
+        if m:
+            if cur and cur[2]:
+                cues.append((cur[0], cur[1], " ".join(cur[2])))
+            cur = (sec(*m.groups()[:4]), sec(*m.groups()[4:]), [])
+            continue
+        line = row.strip()
+        nxt = rows[i + 1] if i + 1 < len(rows) else ""
+        if cur is None or not line or (line.isdigit() and _CUE.search(nxt)):
+            continue  # blank line, or the index number of the next cue
+        cur[2].append(line)
+    if cur and cur[2]:
+        cues.append((cur[0], cur[1], " ".join(cur[2])))
     return cues
 
 

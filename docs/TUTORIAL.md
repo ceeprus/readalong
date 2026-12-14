@@ -5,8 +5,8 @@ This guide takes you from a folder of MP3s to reading along with the narrator. I
 ## 1. Install
 
 1. Unzip Readalong somewhere permanent, such as `C:\Apps\readalong`. Don't leave it in Downloads if you clean that folder: the shortcut points here.
-2. Double-click **`install.bat`**. A blue PowerShell window opens.
-3. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**. This happens with any script downloaded from the internet.
+2. Double-click **`install.bat`**. A console window opens and shows each step.
+3. If Windows shows a security warning about a file downloaded from the internet, choose **Run** (on a "Windows protected your PC" screen: **More info**, then **Run anyway**).
 4. If you don't have Python 3.10 to 3.12, the installer asks to install Python 3.11. Type `y` and press Enter. Afterwards, close the window and run `install.bat` again.
 5. Type `y` or `n` when it asks about a desktop shortcut.
 6. Wait for **Done**, then press any key to close the window.
@@ -43,7 +43,7 @@ Click **Make text** next to the book.
 - **Stop** pauses the work. Finished chapters keep their text. Click **Make text** later and it continues where it stopped.
 - Closing the app stops the work the same way.
 
-Speed on an NVIDIA RTX card is about 1 minute of audio per second. A 24-hour book takes about half an hour. Without an NVIDIA card it runs on the processor and can take as long as the book itself.
+Speed on an NVIDIA RTX card is about 2 minutes of audio per second. A 24-hour book takes about 15 minutes. Without an NVIDIA card it runs on the processor and can take as long as the book itself.
 
 > Making text uses the graphics card heavily. If you play games at the same time, stop it first or expect lower frame rates.
 
@@ -85,7 +85,7 @@ mpv --force-window=yes "D:\Audiobooks\Some Book"
 
 **"The graphics card ran out of memory."** A game or another app is using the GPU. Close it and click **Make text** again.
 
-**"The GPU libraries didn't load."** Run `install.bat` again to repair them. It reuses what's already installed.
+**"The GPU libraries didn't load."** Open a command prompt in the Readalong folder and run `install.bat -Repair`. It downloads every package again (about 1.3 GB).
 
 **"Couldn't download the speech model."** Check your internet connection. Only the first run needs it.
 
