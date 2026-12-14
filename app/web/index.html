@@ -201,14 +201,25 @@
             <label><input type="radio" name="font" value="sans"> Clean (sans)</label>
           </div>
         </div>
+        <label class="check"><input type="checkbox" id="covers"> Show cover pictures</label>
+      </section>
+      <section>
+        <h3>Text layout</h3>
         <div class="field slider-row"><span>Line spacing <output id="lh-out"></output></span><input id="line-height" type="range" min="1.2" max="2.4" step="0.1" aria-label="Line spacing"></div>
         <div class="field slider-row"><span>Paragraph spacing <output id="ps-out"></output></span><input id="para-space" type="range" min="0.4" max="2.5" step="0.1" aria-label="Paragraph spacing"></div>
         <div class="field slider-row"><span>Text width <output id="w-out"></output></span><input id="width" type="range" min="24" max="60" step="1" aria-label="Text width"></div>
         <label class="check"><input type="checkbox" id="justify"> Justify text</label>
         <label class="check"><input type="checkbox" id="hyphens"> Hyphenate long words</label>
         <label class="check"><input type="checkbox" id="focus"> Dim the paragraphs not being read</label>
-        <label class="check"><input type="checkbox" id="covers"> Show cover pictures</label>
         <button class="btn ghost small-btn" type="button" id="reset-look">Reset the look</button>
+        <h3 class="gap">Updates</h3>
+        <p id="update-line" class="note-line"></p>
+        <label class="check"><input type="checkbox" id="auto-update"> Install updates automatically</label>
+        <small class="note">Only Readalong's own files are replaced. Your books, text, notes and settings stay.</small>
+        <button class="btn ghost small-btn" type="button" id="update-btn">Check for updates</button>
+        <h3 class="gap">Problems</h3>
+        <p id="problems" class="note-line"></p>
+        <button class="btn ghost small-btn" type="button" id="open-log">Open the log folder</button>
       </section>
       <section>
         <h3>Listening</h3>
@@ -225,14 +236,6 @@
         <small class="note">Off: selecting shows a small menu (Translate, Highlight, Note, Copy).</small>
         <label class="sub-field"><span>Translate into</span><select id="translate-to"></select></label>
         <label class="sub-field"><span>If the text is already in that language, use</span><select id="translate-fallback"></select></label>
-        <h3 class="gap">Updates</h3>
-        <p id="update-line" class="note-line"></p>
-        <label class="check"><input type="checkbox" id="auto-update"> Install updates automatically</label>
-        <small class="note">Updates replace only Readalong's own files. Your books, text, notes and settings stay.</small>
-        <button class="btn ghost small-btn" type="button" id="update-btn">Check for updates</button>
-        <h3 class="gap">Problems</h3>
-        <p id="problems" class="note-line"></p>
-        <button class="btn ghost small-btn" type="button" id="open-log">Open the log folder</button>
       </section>
     </div>
     <div class="dialog-actions">

@@ -801,8 +801,9 @@ $("#prev").addEventListener("click", () => loadChapter(S.ch - 1, 0, !audio.pause
 $("#next").addEventListener("click", () => loadChapter(S.ch + 1, 0, !audio.paused));
 $("#speed").addEventListener("click", (e) => {
   const r = e.currentTarget.getBoundingClientRect();
+  // opens above the whole playback bar, so it never covers the position slider
   openMenu(SPEEDS.map((v) => ({ label: speedLabel(v), checked: Math.abs(v - (S.settings.speed || 1)) < 0.01, run: () => setSpeed(v) })),
-    r.left, r.top - 4, { returnFocus: e.currentTarget });
+    r.left, $(".transport").getBoundingClientRect().top - 6, { returnFocus: e.currentTarget, narrow: true });
 });
 $("#mute").addEventListener("click", toggleMute);
 $("#volume").addEventListener("input", (e) => setVolume(e.target.value / 100)); // follows the pointer 1:1
@@ -975,8 +976,9 @@ function translateSelectionOrLine() {
 const ctx = $("#ctx");
 let menuReturn = null; // where focus goes back to when the menu closes
 
-function openMenu(items, x, y, { returnFocus = reader, focusFirst = true } = {}) {
+function openMenu(items, x, y, { returnFocus = reader, focusFirst = true, narrow = false } = {}) {
   closeTranslate(false);
+  ctx.classList.toggle("narrow", narrow);
   ctx.replaceChildren(...items.filter(Boolean).map((it) => {
     if (it.sep) return el("div", { class: "ctx-sep", role: "separator" });
     if (it.info) return el("p", { class: "ctx-info" }, it.info);
@@ -1171,8 +1173,9 @@ function editNote(h) {
   d.returnValue = "";
   d.showModal();
   d.addEventListener("close", () => {
-    if (d.returnValue === "save") h.note = $("#note-text").value.trim().slice(0, 5000);
-    else if (d.returnValue === "delete") h.note = "";
+    const cur = S.book.highlights.find((x) => x.id === h.id) || h; // saving may have replaced the objects meanwhile
+    if (d.returnValue === "save") cur.note = $("#note-text").value.trim().slice(0, 5000);
+    else if (d.returnValue === "delete") cur.note = "";
     else return reader.focus({ preventScroll: true });
     saveHighlights();
     reader.focus({ preventScroll: true });
@@ -1500,7 +1503,7 @@ async function openStats() {
   $("#stat-chart").setAttribute("aria-label", "Minutes listened per day, last 14 days");
   $("#stat-chart").replaceChildren(...last.map((d) => {
     const v = days[key(d)] || 0;
-    return el("div", { class: "stat-col", title: `${d.toLocaleDateString()}: ${fmtLength(v)}` },
+    return el("div", { class: "stat-col" + (v ? "" : " zero"), title: `${d.toLocaleDateString()}: ${fmtLength(v)}` },
       el("i", { style: `--h:${(v / max) * 100}%` }), el("span", {}, d.toLocaleDateString(undefined, { weekday: "narrow" })));
   }));
   const speed = S.settings.speed || 1;
@@ -1547,7 +1550,11 @@ $("#open-settings").addEventListener("click", () => {
   $("#settings").showModal();
 });
 // Shortcuts stack over Settings as a second modal, so closing them leaves Settings open.
-$("#open-keys").addEventListener("click", () => { $("#keys").showModal(); });
+$("#open-keys").addEventListener("click", () => {
+  $("#settings").close();
+  $("#keys").showModal();
+  $("#keys").addEventListener("close", () => { $("#settings").showModal(); $("#open-keys").focus(); }, { once: true });
+});
 const saveSetting = (body) => api("/settings", { method: "POST", body }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error"));
 $("#translate-on").addEventListener("change", (e) => saveSetting({ translate: e.target.checked }));
 // appearance changes apply at once; the server keeps them
