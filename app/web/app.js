@@ -320,6 +320,7 @@ async function refreshBook() {
 
 function renderChapters() {
   const list = $("#chapter-list");
+  const allReady = S.book.chapters.every((c) => c.has_text); // ticks only mean something while some are missing
   list.replaceChildren(...S.book.chapters.map((c) =>
     el("li", {}, el("button", { class: "chapter", "aria-current": c.i === S.ch ? "true" : "false",
       onclick: () => {
@@ -328,7 +329,7 @@ function renderChapters() {
       } },
       el("span", { class: "num" }, String(c.i + 1)),
       el("span", { class: "name", title: c.file }, prettyName(c.name)),
-      el("span", { class: "state", title: c.has_text ? "Has text" : "No text yet" }, c.has_text ? icon("check") : "no text")))));
+      allReady ? null : el("span", { class: "state", title: c.has_text ? "Has text" : "No text yet" }, c.has_text ? icon("check") : "no text")))));
   renderChapterJob();
 }
 
