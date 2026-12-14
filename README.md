@@ -126,3 +126,7 @@ Run the tests with:
 ```powershell
 .venv\Scripts\python.exe -m unittest discover tests
 ```
+
+## License
+
+[GPL-3.0](LICENSE). Copyright (C) 2026 ceeprus. You may use, change and share Readalong; versions you share must stay under the same license.
