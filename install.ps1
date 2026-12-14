@@ -82,6 +82,8 @@ if (-not $NoShortcuts) {
         $lnk.IconLocation = Join-Path $root "app\web\icon.ico"
         $lnk.Description = "Listen to audiobooks with the text"
         $lnk.Save()
+        # same app id as the running window, so the taskbar shows Readalong's icon and pins correctly
+        & (Join-Path $root "set-appid.ps1") -Shortcut (Join-Path $dir "Readalong.lnk")
         Write-Host "  $dir\Readalong.lnk"
     }
 }

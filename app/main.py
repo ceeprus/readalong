@@ -60,7 +60,10 @@ def set_icon(window):
         from System import Action
         from System.Drawing import Icon
         form = window.native
-        form.Invoke(Action(lambda: setattr(form, "Icon", Icon(str(ICON)))))
+        if form.InvokeRequired:
+            form.Invoke(Action(lambda: setattr(form, "Icon", Icon(str(ICON)))))
+        else:  # before_show runs on the UI thread itself
+            form.Icon = Icon(str(ICON))
     except Exception:
         server.log("icon: " + traceback.format_exc())
 
@@ -100,7 +103,8 @@ def main():
         text_select=True,  # pywebview blocks all selection by default; app.css allows it only in the reading text
     )
     server.window = window
-    window.events.shown += lambda: set_icon(window)  # the native form exists only from here
+    # Set before the window first appears, so Python's icon never flashes on the taskbar.
+    window.events.before_show += lambda: set_icon(window)
     webview.start(bind, window, private_mode=False, storage_path=str(server.DATA / "webview"))
 
 
