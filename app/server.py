@@ -1,0 +1,462 @@
+"""Local HTTP backend for the Readalong window. Listens on 127.0.0.1 only, with a per-run token."""
+import hashlib
+import json
+import mimetypes
+import os
+import secrets
+import threading
+import time
+import traceback
+from pathlib import Path
+from socketserver import ThreadingMixIn
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+
+import bottle
+
+import transcribe as tr
+
+WEB = Path(__file__).parent / "web"
+DATA = Path(os.environ.get("APPDATA", Path.home())) / "Readalong"
+STATE_FILE = DATA / "state.json"
+LOG_FILE = DATA / "log.txt"
+TOKEN = secrets.token_urlsafe(24)
+MIME = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac",
+        ".flac": "audio/flac", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav"}
+LANGS = {"": "Detect automatically", "en": "English", "tr": "Turkish", "de": "German", "fr": "French",
+         "es": "Spanish", "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "ru": "Russian",
+         "ar": "Arabic", "ja": "Japanese", "zh": "Chinese"}
+
+app = bottle.Bottle()
+lock = threading.RLock()
+window = None  # set by main.py when running inside the desktop window
+
+
+def log(msg):
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        with open(LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
+    except OSError:
+        pass
+
+
+# ---------- saved state ----------
+
+def _default_state():
+    return {"books": [], "positions": {}, "settings": {"lang": "", "text_size": 20, "speed": 1.0}}
+
+
+def load_state():
+    try:
+        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        base = _default_state()
+        base.update({k: data[k] for k in base if k in data})
+        base["settings"] = {**_default_state()["settings"], **data.get("settings", {})}
+        return base
+    except (OSError, ValueError):
+        return _default_state()
+
+
+def save_state():
+    DATA.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    tmp.replace(STATE_FILE)  # atomic, so a crash never leaves a broken state file
+
+
+state = load_state()
+lib_version = 0
+
+
+def bump():
+    global lib_version
+    lib_version += 1
+
+
+def book_id(path):
+    return hashlib.sha1(str(Path(path).resolve()).lower().encode()).hexdigest()[:12]
+
+
+def find_book(bid):
+    for b in state["books"]:
+        if b["id"] == bid:
+            return b
+    bottle.abort(404, "Book not found")
+
+
+def chapters(book):
+    folder = Path(book["path"])
+    return tr.audio_files(folder) if folder.is_dir() else []
+
+
+def add_book(path):
+    """Add a folder (or the folder of a file) to the library. Returns (book, error)."""
+    p = Path(str(path).strip().strip('"'))
+    if p.is_file():
+        p = p.parent
+    if not p.is_dir():
+        return None, "That folder doesn't exist."
+    if not tr.audio_files(p):
+        return None, "No audio files in that folder (looked for MP3, M4A, M4B, FLAC, OGG, OPUS, WAV)."
+    bid = book_id(p)
+    with lock:
+        for b in state["books"]:
+            if b["id"] == bid:
+                return b, None
+        book = {"id": bid, "path": str(p.resolve()), "added": time.time()}
+        state["books"].insert(0, book)
+        save_state()
+        bump()
+    return book, None
+
+
+def chapter_labels(stems):
+    """Drop the part every file name shares: "book_03_reader_64kb" -> "Part 03"."""
+    if len(stems) < 2:
+        return [s.replace("_", " ").strip() for s in stems]
+    pre = os.path.commonprefix(stems)
+    suf = os.path.commonprefix([s[::-1] for s in stems])[::-1]
+    # Never cut inside a word or number: "ch1" shared by ch1 and ch10 is not a real prefix.
+    cut = max((i for i, c in enumerate(pre) if not c.isalnum()), default=-1)
+    pre = pre[:cut + 1]
+    cut = next((i for i, c in enumerate(suf) if not c.isalnum()), len(suf))
+    suf = suf[cut:]
+    out = []
+    for s in stems:
+        mid = s[len(pre):len(s) - len(suf)] if len(pre) + len(suf) < len(s) else s
+        mid = mid.replace("_", " ").strip(" -.")
+        out.append(f"Part {mid}" if mid.isdigit() else mid or s)
+    return out
+
+
+def book_info(book):
+    files = chapters(book)
+    folder = Path(book["path"])
+    labels = chapter_labels([f.stem for f in files])
+    chs = [{"i": i, "name": labels[i], "file": str(f.relative_to(folder)),
+            "has_text": f.with_suffix(".srt").exists()} for i, f in enumerate(files)]
+    return {"id": book["id"], "title": folder.name.replace("_", " ").strip() or folder.name, "path": book["path"], "exists": folder.is_dir(),
+            "chapters": chs, "with_text": sum(c["has_text"] for c in chs),
+            "position": state["positions"].get(book["id"])}
+
+
+# ---------- transcription jobs ----------
+
+class Jobs:
+    def __init__(self):
+        self.queue = []
+        self.stop = threading.Event()
+        self.model = None
+        self.device = None
+        self.thread = None
+        self.status = {"state": "idle"}
+
+    def snapshot(self):
+        with lock:
+            return {**self.status, "queue": list(self.queue)}
+
+    def set(self, **kw):
+        with lock:
+            self.status.update(kw)
+
+    def enqueue(self, bid):
+        with lock:
+            if bid not in self.queue and self.status.get("book_id") != bid:
+                self.queue.append(bid)
+            if not self.thread or not self.thread.is_alive():
+                self.stop.clear()
+                self.thread = threading.Thread(target=self.run, daemon=True)
+                self.thread.start()
+
+    def cancel(self, bid=None):
+        """Cancel one book (queued or running), or everything when bid is None."""
+        with lock:
+            if bid in self.queue:
+                self.queue.remove(bid)
+            if bid is None:
+                self.queue.clear()
+            if bid is None or self.status.get("book_id") == bid:
+                if self.thread and self.thread.is_alive():
+                    self.stop.set()
+                elif self.status.get("state") == "error":
+                    self.status = {"state": "idle"}
+
+    def run(self):
+        while True:
+            with lock:
+                if not self.queue:
+                    if self.status.get("state") not in ("error",):
+                        self.status = {"state": "idle"}
+                    return
+                bid = self.queue.pop(0)
+            try:
+                self.do_book(bid)
+            except tr.Cancelled:
+                with lock:
+                    self.status = {"state": "idle"}
+                    self.stop.clear()
+                bump()
+            except Exception as e:  # report to the UI instead of dying silently
+                log(traceback.format_exc())
+                self.set(state="error", message=friendly_error(e), book_id=bid)
+                with lock:
+                    self.queue.clear()
+                return
+
+    def do_book(self, bid):
+        book = next((b for b in state["books"] if b["id"] == bid), None)
+        if not book:
+            return
+        files = chapters(book)
+        label = dict(zip(files, chapter_labels([f.stem for f in files])))
+        todo = [f for f in files if not f.with_suffix(".srt").exists()]
+        if not todo:
+            bump()
+            return
+        title = Path(book["path"]).name
+        sizes = [f.stat().st_size or 1 for f in todo]
+        total = sum(sizes)
+        base = {"book_id": bid, "book_title": title, "total": len(todo), "done": 0,
+                "chapter": label[todo[0]], "fraction": 0.0, "overall": 0.0, "eta": None}
+
+        if self.model is None:
+            downloading = not tr.model_is_downloaded()
+            self.status = {**base, "state": "downloading" if downloading else "loading"}
+            self.model, self.device = tr.load_model()
+        if self.stop.is_set():
+            raise tr.Cancelled
+
+        started = time.time()
+        done_bytes = 0
+        for n, (f, size) in enumerate(zip(todo, sizes)):
+            if f.with_suffix(".srt").exists():  # made by another tool meanwhile
+                done_bytes += size
+                continue
+
+            def progress(frac, n=n, f=f, size=size):
+                overall = (done_bytes + frac * size) / total
+                elapsed = time.time() - started
+                eta = elapsed / overall * (1 - overall) if overall > 0.02 and elapsed > 5 else None
+                self.set(state="running", device=self.device, done=n, chapter=label[f],
+                         fraction=frac, overall=overall, eta=eta)
+
+            with lock:
+                self.status = {**base, **{k: v for k, v in self.status.items() if k in ("overall", "eta")},
+                               "state": "running", "device": self.device, "done": n, "chapter": label[f],
+                               "fraction": 0.0}
+            tr.transcribe_file(self.model, f, state["settings"].get("lang") or None,
+                               on_progress=progress, should_stop=self.stop.is_set)
+            done_bytes += size
+            bump()
+        self.set(done=len(todo), overall=1.0, fraction=1.0, eta=0)
+
+
+def friendly_error(e):
+    text = str(e)
+    if "out of memory" in text.lower():
+        return "The graphics card ran out of memory. Close games or other GPU apps and try again."
+    if "cublas" in text.lower() or "cudnn" in text.lower():
+        return "The GPU libraries didn't load. Run install.bat again to repair them."
+    if isinstance(e, OSError) and ("connection" in text.lower() or "resolve" in text.lower()):
+        return "Couldn't download the speech model. Check the internet connection and try again."
+    return f"Transcription stopped: {text[:200]}"
+
+
+jobs = Jobs()
+
+
+# ---------- HTTP ----------
+
+@app.hook("before_request")
+def check_token():
+    path = bottle.request.path
+    if path.startswith("/api/"):
+        given = bottle.request.headers.get("X-Token") or bottle.request.query.get("t")
+        if not given or not secrets.compare_digest(given, TOKEN):
+            bottle.abort(403, "Bad token")
+
+
+@app.error(404)
+@app.error(403)
+@app.error(400)
+@app.error(500)
+def json_error(err):
+    bottle.response.content_type = "application/json"
+    return json.dumps({"error": err.body or str(err.status_code)})
+
+
+def body():
+    return bottle.request.json or {}
+
+
+@app.get("/")
+def index():
+    html = (WEB / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
+    bottle.response.set_header("Cache-Control", "no-store")
+    return html
+
+
+@app.get("/web/<name:path>")
+def web_file(name):
+    resp = bottle.static_file(name, root=str(WEB))
+    resp.set_header("Cache-Control", "no-store")
+    return resp
+
+
+@app.get("/api/library")
+def library():
+    with lock:
+        books = [book_info(b) for b in state["books"]]
+        return {"books": books, "settings": state["settings"], "langs": LANGS, "version": lib_version,
+                "in_app": window is not None}
+
+
+@app.post("/api/books")
+def post_book():
+    return _add_response(body().get("path", ""))
+
+
+@app.delete("/api/books/<bid>")
+def delete_book(bid):
+    jobs.cancel(bid)
+    with lock:
+        state["books"] = [b for b in state["books"] if b["id"] != bid]
+        state["positions"].pop(bid, None)
+        save_state()
+        bump()
+    return {"ok": True}
+
+
+@app.get("/api/books/<bid>")
+def get_book(bid):
+    with lock:
+        return book_info(find_book(bid))
+
+
+def chapter_file(bid, i):
+    files = chapters(find_book(bid))
+    if not 0 <= i < len(files):
+        bottle.abort(404, "Chapter not found")
+    return files[i]
+
+
+@app.get("/api/books/<bid>/audio/<i:int>")
+def audio(bid, i):
+    f = chapter_file(bid, i)
+    mime = MIME.get(f.suffix.lower()) or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+    return bottle.static_file(f.name, root=str(f.parent), mimetype=mime)  # handles Range for seeking
+
+
+@app.get("/api/books/<bid>/text/<i:int>")
+def text(bid, i):
+    srt = chapter_file(bid, i).with_suffix(".srt")
+    if not srt.exists():
+        return {"cues": None}
+    cues = tr.parse_srt(srt.read_text(encoding="utf-8", errors="replace"))
+    return {"cues": [{"s": round(s, 3), "e": round(e, 3), "t": t} for s, e, t in cues]}
+
+
+@app.post("/api/books/<bid>/position")
+def position(bid):
+    data = body()
+    with lock:
+        find_book(bid)
+        state["positions"][bid] = {"chapter": int(data.get("chapter", 0)), "time": float(data.get("time", 0)),
+                                   "at": time.time()}
+        save_state()
+    return {"ok": True}
+
+
+@app.post("/api/books/<bid>/transcribe")
+def start_job(bid):
+    with lock:
+        find_book(bid)
+        if jobs.status.get("state") == "error":
+            jobs.status = {"state": "idle"}
+    jobs.enqueue(bid)
+    return jobs.snapshot()
+
+
+@app.post("/api/jobs/cancel")
+def cancel_job():
+    jobs.cancel(body().get("book_id"))
+    return jobs.snapshot()
+
+
+@app.get("/api/jobs")
+def job_status():
+    return {**jobs.snapshot(), "version": lib_version}
+
+
+@app.post("/api/settings")
+def settings():
+    data = body()
+    with lock:
+        s = state["settings"]
+        if data.get("lang") in LANGS:
+            s["lang"] = data["lang"]
+        if isinstance(data.get("text_size"), (int, float)):
+            s["text_size"] = max(14, min(36, int(data["text_size"])))
+        if isinstance(data.get("speed"), (int, float)):
+            s["speed"] = max(0.5, min(3.0, float(data["speed"])))
+        save_state()
+        return s
+
+
+@app.post("/api/pick-folder")
+def pick_folder():
+    if window is None:
+        return {"path": None, "unsupported": True}
+    import webview
+    kind = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or webview.FOLDER_DIALOG
+    picked = window.create_file_dialog(kind)
+    if not picked:
+        return {"path": None}
+    return _add_response(picked[0])
+
+
+def _add_response(path):
+    book, err = add_book(path)
+    if err:
+        bottle.response.status = 400
+        return {"error": err}
+    return {"book": book_info(book)}
+
+
+@app.post("/api/reveal")
+def reveal():
+    with lock:
+        folder = find_book(body().get("book_id", ""))["path"]
+    os.startfile(folder)
+    return {"ok": True}
+
+
+# ---------- server ----------
+
+class ThreadedServer(ThreadingMixIn, WSGIServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        pass  # the audio element drops connections when seeking; not an error
+
+
+class QuietHandler(WSGIRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def start(port=0):
+    srv = make_server("127.0.0.1", port, app, ThreadedServer, QuietHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_port}/"
+
+
+if __name__ == "__main__":
+    # Development: run the backend alone and open the printed URL in a browser.
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    a = ap.parse_args()
+    _, url = start(a.port)
+    print(url)
+    threading.Event().wait()

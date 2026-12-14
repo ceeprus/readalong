@@ -1,0 +1,630 @@
+"use strict";
+const TOKEN = document.querySelector('meta[name="token"]').content;
+const $ = (s) => document.querySelector(s);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const SPEEDS = [0.75, 1, 1.15, 1.25, 1.5, 1.75, 2];
+
+const S = {
+  lib: null, version: -1, job: { state: "idle" },
+  book: null, ch: 0, cues: [], spans: [], now: -1, follow: true,
+  settings: { text_size: 20, speed: 1, lang: "" }, inApp: false,
+};
+
+// ---------- helpers ----------
+async function api(path, opts = {}) {
+  const res = await fetch("/api" + path, {
+    method: opts.method || "GET",
+    headers: { "X-Token": TOKEN, ...(opts.body ? { "Content-Type": "application/json" } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  let data = {};
+  try { data = await res.json(); } catch { /* empty body */ }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (v === true) n.setAttribute(k, "");
+    else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  n.append(...kids.flat().filter((k) => k != null && k !== false));
+  return n;
+}
+const icon = (id) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.innerHTML = `<use href="#i-${id}"/>`; s.setAttribute("aria-hidden", "true"); return s; };
+
+function fmt(sec) {
+  if (!isFinite(sec) || sec < 0) sec = 0;
+  sec = Math.floor(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+function fmtEta(sec) {
+  if (sec == null) return "";
+  if (sec < 60) return "under a minute left";
+  const m = Math.round(sec / 60);
+  return m < 60 ? `about ${m} min left` : `about ${Math.floor(m / 60)} h ${m % 60} min left`;
+}
+const prettyName = (stem) => stem.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
+
+function toast(msg, kind = "info", ms = 4500) {
+  const t = el("div", { class: "toast " + kind }, msg);
+  $("#toasts").append(t);
+  setTimeout(() => { t.classList.add("leaving"); setTimeout(() => t.remove(), 220); }, ms);
+}
+
+function confirmBox(title, text, yes) {
+  const d = $("#confirm");
+  $("#confirm-title").textContent = title;
+  $("#confirm-text").textContent = text;
+  $("#confirm-yes").textContent = yes;
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "yes"), { once: true }));
+}
+
+function showView(id) {
+  for (const v of document.querySelectorAll(".view")) {
+    const on = v.id === id;
+    if (on && v.hidden) {
+      v.hidden = false;
+      v.classList.remove("entering");
+      void v.offsetWidth; // restart the entrance if switching quickly
+      v.classList.add("entering");
+    } else if (!on) v.hidden = true;
+  }
+}
+
+// ---------- library ----------
+async function loadLibrary() {
+  const data = await api("/library");
+  S.lib = data.books;
+  S.version = data.version;
+  S.settings = data.settings;
+  S.inApp = data.in_app;
+  S.langs = data.langs;
+  applyTextSize();
+  renderLibrary();
+}
+
+function jobFor(bookId) {
+  const j = S.job;
+  if (j.book_id === bookId && j.state !== "idle") return j;
+  if ((j.queue || []).includes(bookId)) return { state: "queued" };
+  return null;
+}
+
+function jobLine(j, withChapter = true) {
+  if (j.state === "queued") return ["Waiting for the current book to finish", ""];
+  if (j.state === "downloading") return ["Downloading the speech model (1.6 GB, first time only)", ""];
+  if (j.state === "loading") return ["Starting the speech engine", ""];
+  if (j.state === "error") return [j.message || "Something went wrong", ""];
+  const pct = j.overall > 0 && j.overall < 0.01 ? "<1" : Math.floor((j.overall || 0) * 100);
+  const left = `${j.total - j.done} of ${j.total} chapters left`;
+  return [withChapter ? `Making text: ${prettyName(j.chapter || "")}` : left, `${pct}%${j.eta != null ? " · " + fmtEta(j.eta) : ""}`];
+}
+
+function progressBar(j) {
+  const indeterminate = ["downloading", "loading", "queued"].includes(j.state);
+  const fill = el("div", { class: "bar-fill" });
+  if (!indeterminate) fill.style.transform = `scaleX(${j.overall || 0})`;
+  return el("div", { class: "bar-track" + (indeterminate ? " indeterminate" : ""), role: "progressbar",
+    "aria-valuemin": 0, "aria-valuemax": 100, ...(indeterminate ? {} : { "aria-valuenow": Math.floor((j.overall || 0) * 100) }) }, fill);
+}
+
+function renderLibrary() {
+  const list = $("#books");
+  const focused = document.activeElement?.dataset?.focusKey;
+  list.replaceChildren();
+  const empty = S.lib.length === 0;
+  $("#empty").hidden = !empty;
+  $("#books").hidden = empty;
+  $("#add-book").hidden = empty; // the empty state carries its own button
+  $(".path-link").hidden = empty;
+
+  for (const b of S.lib) {
+    const total = b.chapters.length;
+    const missing = total - b.with_text;
+    const j = jobFor(b.id);
+    const pos = b.position;
+    const meta = [];
+    if (!b.exists) meta.push(el("span", { class: "warn" }, "Folder not found: " + b.path));
+    else {
+      meta.push(`${total} chapter${total === 1 ? "" : "s"} · `);
+      meta.push(missing === 0 ? "text ready" : b.with_text === 0 ? "no text yet" : `text for ${b.with_text} of ${total}`);
+      if (pos && b.chapters[pos.chapter]) meta.push(" · ", el("span", { class: "resume" }, `Stopped at ${b.chapters[pos.chapter].name}, ${fmt(pos.time)}`));
+    }
+
+    const actions = [];
+    if (b.exists && j && j.state !== "error") {
+      actions.push(el("button", { class: "btn ghost", "data-focus-key": "cancel-" + b.id, onclick: () => cancelJob(b.id) }, "Stop"));
+    } else if (b.exists && missing > 0) {
+      actions.push(el("button", { class: "btn" + (b.with_text ? "" : " primary"), "data-focus-key": "make-" + b.id, onclick: () => startJob(b.id) },
+        b.with_text ? `Make text for ${missing} more` : "Make text"));
+    }
+    if (b.exists && (b.with_text > 0 || missing === 0)) {
+      actions.push(el("button", { class: "btn primary", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, pos ? "Resume" : "Listen"));
+    } else if (b.exists && total) {
+      actions.push(el("button", { class: "btn", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, "Listen"));
+    }
+    if (b.exists) actions.push(el("button", { class: "btn icon ghost", "aria-label": `Show ${b.title} in Explorer`, title: "Show in Explorer", "data-focus-key": "dir-" + b.id,
+      onclick: () => api("/reveal", { method: "POST", body: { book_id: b.id } }).catch((e) => toast(e.message, "error")) }, icon("folder")));
+    actions.push(el("button", { class: "btn icon ghost", "aria-label": `Remove ${b.title} from library`, title: "Remove from library", "data-focus-key": "rm-" + b.id,
+      onclick: () => removeBook(b) }, icon("trash")));
+
+    const row = el("li", { class: "book" + (b.exists ? "" : " missing") },
+      el("div", { class: "book-main", title: b.path },
+        el("button", { class: "book-title", disabled: !b.exists || !total, "data-focus-key": "title-" + b.id, onclick: () => openBook(b.id) }, b.title),
+        el("p", { class: "book-meta" }, meta)),
+      el("div", { class: "book-actions" }, actions));
+
+    if (j) {
+      const [left, right] = jobLine(j);
+      row.append(el("div", { class: "job" },
+        el("div", { class: "job-text" }, el("span", { class: j.state === "error" ? "err" : "" }, left), el("span", {}, right)),
+        j.state === "error" ? null : progressBar(j)));
+    }
+    list.append(row);
+  }
+  if (focused) list.querySelector(`[data-focus-key="${focused}"]`)?.focus();
+}
+
+// Update only the progress numbers in place, so the bar animates instead of being rebuilt.
+function patchProgress() {
+  const j = S.job;
+  if (!$("#library").hidden && j.book_id && j.state === "running") {
+    const idx = S.lib?.findIndex((b) => b.id === j.book_id);
+    const row = idx >= 0 ? $("#books").children[idx] : null;
+    const fill = row?.querySelector(".bar-track:not(.indeterminate) .bar-fill");
+    if (fill) {
+      const [left, right] = jobLine(j);
+      fill.style.transform = `scaleX(${j.overall || 0})`;
+      fill.parentElement.setAttribute("aria-valuenow", Math.floor((j.overall || 0) * 100));
+      const spans = row.querySelectorAll(".job-text span");
+      spans[0].textContent = left; spans[1].textContent = right;
+      return true;
+    }
+    return false;
+  }
+  return !$("#library").hidden ? !j.book_id : true;
+}
+
+async function addPath(path) {
+  try {
+    const { book } = await api("/books", { method: "POST", body: { path } });
+    await loadLibrary();
+    toast(`Added ${book.title}`);
+    return true;
+  } catch (e) { toast(e.message, "error"); return false; }
+}
+
+async function addBook() {
+  if (!S.inApp) return showPathForm();
+  try {
+    const r = await api("/pick-folder", { method: "POST" });
+    if (r.unsupported) return showPathForm();
+    if (r.book) { await loadLibrary(); toast(`Added ${r.book.title}`); }
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function showPathForm() {
+  $("#path-form").hidden = false;
+  $("#path-input").focus();
+}
+
+async function removeBook(b) {
+  const ok = await confirmBox(`Remove ${b.title}?`, "It leaves the library. The audio files and their text stay on your disk.", "Remove");
+  if (!ok) return;
+  try { await api("/books/" + b.id, { method: "DELETE" }); await loadLibrary(); }
+  catch (e) { toast(e.message, "error"); }
+}
+
+async function startJob(id) {
+  try { S.job = await api(`/books/${id}/transcribe`, { method: "POST" }); refreshJobViews(true); pollSoon(); }
+  catch (e) { toast(e.message, "error"); }
+}
+async function cancelJob(id) {
+  try { S.job = await api("/jobs/cancel", { method: "POST", body: { book_id: id } }); refreshJobViews(true); }
+  catch (e) { toast(e.message, "error"); }
+}
+
+// ---------- job polling ----------
+let pollTimer = null;
+let lastJobKey = "";
+async function poll() {
+  clearTimeout(pollTimer);
+  try {
+    const j = await api("/jobs");
+    const key = [j.state, j.book_id, (j.queue || []).join(), j.message].join("|");
+    const changedShape = key !== lastJobKey;
+    lastJobKey = key;
+    S.job = j;
+    if (j.version !== S.version) {
+      await loadLibrary();
+      if (S.book) await refreshBook();
+    } else {
+      refreshJobViews(changedShape);
+    }
+  } catch { /* server gone while closing */ }
+  const busy = S.job.state !== "idle" && S.job.state !== "error";
+  pollTimer = setTimeout(poll, document.hidden ? 5000 : busy ? 700 : 2500);
+}
+function pollSoon() { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 150); }
+
+function refreshJobViews(rebuild) {
+  if (S.lib && !$("#library").hidden && (rebuild || !patchProgress())) renderLibrary();
+  if (S.book) renderChapterJob();
+}
+
+// ---------- player ----------
+const audio = $("#audio");
+let loadSeq = 0;
+const isNarrow = () => matchMedia("(max-width: 860px)").matches;
+
+async function openBook(id, startCh, startTime) {
+  try {
+    S.book = await api("/books/" + id);
+  } catch (e) { return toast(e.message, "error"); }
+  if (!S.book.chapters.length) return toast("This folder has no audio files any more.", "error");
+  const pos = S.book.position;
+  const ch = startCh ?? (pos && pos.chapter < S.book.chapters.length ? pos.chapter : 0);
+  const t = startTime ?? (pos && ch === pos.chapter ? pos.time : 0);
+  $("#book-title").textContent = S.book.title;
+  renderChapters();
+  showView("player");
+  if (matchMedia("(max-width: 860px)").matches) setChaptersOpen(false);
+  await loadChapter(ch, t, false);
+  $("#play").focus();
+}
+
+async function refreshBook() {
+  if (!S.book) return;
+  let fresh;
+  try { fresh = await api("/books/" + S.book.id); } catch { return; }
+  const hadText = S.book.chapters[S.ch]?.has_text;
+  S.book = fresh;
+  renderChapters();
+  if (!hadText && fresh.chapters[S.ch]?.has_text) await loadText(S.ch);
+}
+
+function renderChapters() {
+  const list = $("#chapter-list");
+  list.replaceChildren(...S.book.chapters.map((c) =>
+    el("li", {}, el("button", { class: "chapter", "aria-current": c.i === S.ch ? "true" : "false",
+      onclick: () => { if (isNarrow()) setChaptersOpen(false); loadChapter(c.i, 0, !audio.paused); } },
+      el("span", { class: "num" }, String(c.i + 1)),
+      el("span", { class: "name", title: c.file }, prettyName(c.name)),
+      el("span", { class: "state", title: c.has_text ? "Has text" : "No text yet" }, c.has_text ? icon("check") : "no text")))));
+  renderChapterJob();
+}
+
+function renderChapterJob() {
+  const box = $("#chapter-job");
+  const j = jobFor(S.book.id);
+  box.hidden = !j;
+  if (!j) return;
+  const [left, right] = jobLine(j, false);
+  box.replaceChildren(el("div", {}, left + (right ? " · " + right : "")), j.state === "error" ? null : progressBar(j));
+  const nt = $("#reader .notext");
+  if (nt) renderNoText();
+}
+
+async function loadChapter(i, t = 0, play = true) {
+  if (!S.book || i < 0 || i >= S.book.chapters.length) return;
+  savePosition();
+  S.ch = i;
+  const c = S.book.chapters[i];
+  for (const b of document.querySelectorAll(".chapter")) b.setAttribute("aria-current", b.parentElement === $("#chapter-list").children[i] ? "true" : "false");
+  $("#chapter-list").children[i]?.scrollIntoView({ block: "nearest" });
+  $("#chapter-title").textContent = `Chapter ${i + 1} of ${S.book.chapters.length} · ${prettyName(c.name)}`;
+  $("#prev").disabled = i === 0;
+  $("#next").disabled = i === S.book.chapters.length - 1;
+  audio.src = `/api/books/${S.book.id}/audio/${i}?t=${encodeURIComponent(TOKEN)}`;
+  audio.playbackRate = S.settings.speed || 1;
+  const seq = ++loadSeq; // a quick chapter switch must not apply the previous chapter's resume time
+  audio.addEventListener("loadedmetadata", () => {
+    if (seq === loadSeq && t > 0 && t < audio.duration - 1) audio.currentTime = t;
+    updateTime();
+  }, { once: true });
+  setMediaSession();
+  await loadText(i);
+  if (play) audio.play().catch(() => {});
+}
+
+async function loadText(i) {
+  const reader = $("#reader");
+  S.cues = []; S.spans = []; S.now = -1; S.follow = true;
+  $("#follow").hidden = true;
+  let data = { cues: null };
+  try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) { toast(e.message, "error"); }
+  if (i !== S.ch) return; // user moved on while loading
+  if (!data.cues || !data.cues.length) return renderNoText();
+  S.cues = data.cues;
+  const frag = document.createDocumentFragment();
+  frag.append(el("h2", {}, prettyName(S.book.chapters[i].name)));
+  let p = el("p");
+  data.cues.forEach((c, n) => {
+    // A long pause in the narration starts a new paragraph.
+    if (n > 0 && c.s - data.cues[n - 1].e > 1.4 && p.childNodes.length) { frag.append(p); p = el("p"); }
+    const span = el("span", { class: "cue", "data-i": n }, c.t);
+    S.spans.push(span);
+    p.append(span, " ");
+  });
+  frag.append(p);
+  reader.replaceChildren(frag);
+  reader.scrollTop = 0;
+  syncText(true);
+}
+
+function renderNoText() {
+  const j = jobFor(S.book.id);
+  const reader = $("#reader");
+  const kids = [el("h2", {}, "No text for this chapter yet")];
+  if (j && j.state !== "error") kids.push(el("p", {}, "Readalong is making the text for this book. This chapter appears here when it's done. You can listen meanwhile."));
+  else kids.push(el("p", {}, "You can listen now. To read along, make the text first. It runs in the background and takes about a second per minute of audio on an NVIDIA card."),
+    el("button", { class: "btn primary", onclick: () => startJob(S.book.id) }, "Make text for this book"));
+  reader.replaceChildren(el("div", { class: "notext" }, kids));
+}
+
+// Binary search for the last cue that has started.
+function cueAt(t) {
+  const c = S.cues;
+  let lo = 0, hi = c.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (c[mid].s <= t + 0.05) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans;
+}
+
+function syncText(jump = false) {
+  if (!S.cues.length) return;
+  const n = cueAt(audio.currentTime);
+  if (n === S.now && !jump) return;
+  const prev = S.now;
+  S.now = n;
+  // Only touch spans whose state changes; a seek re-marks the range in between.
+  const lo = Math.max(0, Math.min(prev, n)), hi = Math.max(prev, n);
+  for (let k = jump ? 0 : lo; k <= (jump ? S.spans.length - 1 : hi); k++) {
+    const s = S.spans[k];
+    if (!s) continue;
+    s.classList.toggle("now", k === n);
+    s.classList.toggle("past", k < n);
+  }
+  if (S.follow) scrollToNow(jump);
+}
+
+function scrollToNow(instant) {
+  const span = S.spans[S.now];
+  const reader = $("#reader");
+  if (!span) return;
+  const r = reader.getBoundingClientRect(), b = span.getBoundingClientRect();
+  const target = reader.scrollTop + (b.top - r.top) - r.height * 0.32;
+  // Skip tiny moves so the page doesn't twitch on every line of the same paragraph.
+  if (!instant && Math.abs(b.top - r.top - r.height * 0.32) < r.height * 0.12) return;
+  programmaticScroll = true;
+  reader.scrollTo({ top: Math.max(0, target), behavior: instant || reduceMotion.matches ? "auto" : "smooth" });
+  clearTimeout(scrollEndTimer);
+  scrollEndTimer = setTimeout(() => { programmaticScroll = false; }, instant ? 50 : 700);
+}
+let programmaticScroll = false, scrollEndTimer = null;
+
+function stopFollowing() {
+  if (!S.cues.length || !S.follow) return;
+  S.follow = false;
+  $("#follow").hidden = false;
+}
+function resumeFollowing() {
+  S.follow = true;
+  $("#follow").hidden = true;
+  scrollToNow(false);
+}
+
+// Animation frame loop while playing, so the highlight changes on the word, not up to 250 ms late.
+let raf = 0;
+function tick() { syncText(); updateTime(); raf = audio.paused ? 0 : requestAnimationFrame(tick); }
+
+let seeking = false;
+function updateTime() {
+  const d = audio.duration || 0, t = audio.currentTime || 0;
+  $("#t-now").textContent = fmt(t);
+  $("#t-left").textContent = "-" + fmt(d - t);
+  if (!seeking) {
+    const v = d ? Math.round((t / d) * 1000) : 0;
+    if (+$("#seek").value !== v) $("#seek").value = v;
+    $("#seek").style.setProperty("--p", v / 10 + "%");
+  }
+}
+
+function setPlaying(on) {
+  $("#play").classList.toggle("playing", on);
+  $("#play").setAttribute("aria-label", on ? "Pause" : "Play");
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = on ? "playing" : "paused";
+}
+
+function togglePlay() { if (!S.book) return; audio.paused ? audio.play().catch((e) => toast("Couldn't play this file: " + e.message, "error")) : audio.pause(); }
+function skip(sec) { if (!audio.duration) return; audio.currentTime = Math.max(0, Math.min(audio.duration - 0.25, audio.currentTime + sec)); syncText(true); updateTime(); }
+
+function setSpeed(v) {
+  S.settings.speed = v;
+  audio.playbackRate = v;
+  $("#speed").textContent = (Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")) + "×";
+  api("/settings", { method: "POST", body: { speed: v } }).catch(() => {});
+}
+function stepSpeed(dir) {
+  const cur = SPEEDS.findIndex((s) => Math.abs(s - S.settings.speed) < 0.01);
+  const next = cur === -1 ? 1 : Math.max(0, Math.min(SPEEDS.length - 1, cur + dir));
+  setSpeed(SPEEDS[next]);
+}
+
+function applyTextSize() {
+  document.documentElement.style.setProperty("--text-size", S.settings.text_size + "px");
+  $("#size-out").textContent = S.settings.text_size + " px";
+  $("#text-size").value = S.settings.text_size;
+  $("#speed").textContent = (S.settings.speed || 1) + "×";
+}
+function setTextSize(px) {
+  S.settings.text_size = Math.max(14, Math.min(36, px));
+  applyTextSize();
+  if (S.follow) scrollToNow(true);
+  clearTimeout(setTextSize.t);
+  setTextSize.t = setTimeout(() => api("/settings", { method: "POST", body: { text_size: S.settings.text_size } }).catch(() => {}), 400);
+}
+
+let lastSaved = 0;
+function savePosition(beacon = false) {
+  if (!S.book || !audio.src) return;
+  const body = { chapter: S.ch, time: audio.currentTime || 0 };
+  if (beacon) {
+    navigator.sendBeacon(`/api/books/${S.book.id}/position?t=${encodeURIComponent(TOKEN)}`, new Blob([JSON.stringify(body)], { type: "application/json" }));
+  } else {
+    api(`/books/${S.book.id}/position`, { method: "POST", body }).catch(() => {});
+  }
+  if (S.book.position !== undefined) S.book.position = body;
+  lastSaved = Date.now();
+}
+
+function setMediaSession() {
+  if (!("mediaSession" in navigator) || !S.book) return;
+  navigator.mediaSession.metadata = new MediaMetadata({ title: prettyName(S.book.chapters[S.ch].name), album: S.book.title, artist: "Readalong" });
+  const h = { play: () => audio.play(), pause: () => audio.pause(), seekbackward: () => skip(-15), seekforward: () => skip(15),
+    previoustrack: () => loadChapter(S.ch - 1, 0, true), nexttrack: () => loadChapter(S.ch + 1, 0, true) };
+  for (const [k, f] of Object.entries(h)) { try { navigator.mediaSession.setActionHandler(k, f); } catch { /* unsupported */ } }
+}
+
+function backToLibrary() {
+  savePosition();
+  audio.pause();
+  S.book = null;
+  audio.removeAttribute("src"); audio.load();
+  showView("library");
+  loadLibrary().catch((e) => toast(e.message, "error"));
+}
+
+function setChaptersOpen(open) {
+  const p = $("#player");
+  const narrow = matchMedia("(max-width: 860px)").matches;
+  p.classList.toggle(narrow ? "show-chapters" : "hide-chapters", narrow ? open : !open);
+  $("#toggle-chapters").setAttribute("aria-expanded", String(open));
+}
+function chaptersOpen() {
+  const p = $("#player");
+  return matchMedia("(max-width: 860px)").matches ? p.classList.contains("show-chapters") : !p.classList.contains("hide-chapters");
+}
+
+// ---------- events ----------
+audio.addEventListener("play", () => { setPlaying(true); if (!raf) raf = requestAnimationFrame(tick); });
+audio.addEventListener("pause", () => { setPlaying(false); savePosition(); });
+audio.addEventListener("timeupdate", () => { if (!raf) { syncText(); updateTime(); } if (Date.now() - lastSaved > 5000 && !audio.paused) savePosition(); });
+audio.addEventListener("durationchange", updateTime);
+audio.addEventListener("seeked", () => syncText(true));
+audio.addEventListener("ended", () => {
+  if (S.ch < S.book.chapters.length - 1) loadChapter(S.ch + 1, 0, true);
+  else { savePosition(); toast("End of the book."); }
+});
+audio.addEventListener("error", () => { if (audio.getAttribute("src")) toast("This audio file can't be played. It may be damaged or in an unsupported format.", "error"); });
+
+$("#play").addEventListener("click", togglePlay);
+$("#rew").addEventListener("click", () => skip(-15));
+$("#fwd").addEventListener("click", () => skip(15));
+$("#prev").addEventListener("click", () => loadChapter(S.ch - 1, 0, !audio.paused));
+$("#next").addEventListener("click", () => loadChapter(S.ch + 1, 0, !audio.paused));
+$("#speed").addEventListener("click", () => { const i = SPEEDS.findIndex((s) => Math.abs(s - S.settings.speed) < 0.01); setSpeed(SPEEDS[(i + 1) % SPEEDS.length]); });
+$("#size-down").addEventListener("click", () => setTextSize(S.settings.text_size - 2));
+$("#size-up").addEventListener("click", () => setTextSize(S.settings.text_size + 2));
+$("#back").addEventListener("click", backToLibrary);
+$("#follow").addEventListener("click", resumeFollowing);
+$("#toggle-chapters").addEventListener("click", () => setChaptersOpen(!chaptersOpen()));
+
+const seek = $("#seek");
+seek.addEventListener("input", () => {
+  seeking = true;
+  const d = audio.duration || 0, t = (seek.value / 1000) * d;
+  seek.style.setProperty("--p", seek.value / 10 + "%");
+  $("#t-now").textContent = fmt(t);
+  if (d) audio.currentTime = t; // the scrub follows the pointer 1:1
+});
+seek.addEventListener("change", () => { seeking = false; syncText(true); savePosition(); });
+
+const reader = $("#reader");
+reader.addEventListener("click", (e) => {
+  if (isNarrow() && chaptersOpen()) return setChaptersOpen(false); // tap outside closes the drawer
+  const span = e.target.closest(".cue");
+  if (!span || getSelection().toString()) return; // let people select text without jumping
+  const c = S.cues[+span.dataset.i];
+  audio.currentTime = c.s;
+  S.follow = true; $("#follow").hidden = true;
+  syncText(true);
+  if (audio.paused) audio.play().catch(() => {});
+});
+for (const ev of ["wheel", "touchmove"]) reader.addEventListener(ev, stopFollowing, { passive: true });
+reader.addEventListener("pointerdown", (e) => { if (e.offsetX > reader.clientWidth) stopFollowing(); }); // scrollbar
+
+$("#add-book").addEventListener("click", addBook);
+$("#add-book-empty").addEventListener("click", addBook);
+$("#show-path").addEventListener("click", showPathForm);
+$("#show-path-empty").addEventListener("click", showPathForm);
+$("#path-cancel").addEventListener("click", () => { $("#path-form").hidden = true; });
+$("#path-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const v = $("#path-input").value.trim();
+  if (!v) return $("#path-input").focus();
+  if (await addPath(v)) { $("#path-input").value = ""; $("#path-form").hidden = true; }
+});
+
+$("#open-settings").addEventListener("click", () => {
+  const sel = $("#lang");
+  sel.replaceChildren(...Object.entries(S.langs || {}).map(([k, v]) => el("option", { value: k, selected: k === S.settings.lang }, v)));
+  $("#settings").showModal();
+});
+$("#lang").addEventListener("change", (e) => api("/settings", { method: "POST", body: { lang: e.target.value } }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error")));
+$("#text-size").addEventListener("input", (e) => setTextSize(+e.target.value));
+for (const d of document.querySelectorAll("dialog")) d.addEventListener("click", (e) => { if (e.target === d) d.close(); }); // click outside closes
+
+document.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const typing = e.target.matches("input[type=text], select, textarea");
+  if (typing) { if (e.key === "Escape") $("#path-form").hidden = true; return; }
+  if ($("#player").hidden) return;
+  const onButton = e.target.matches("button, input[type=range]");
+  switch (e.key) {
+    case " ": if (onButton && e.target.id !== "play") return; e.preventDefault(); togglePlay(); break;
+    case "ArrowLeft": if (e.target.type === "range") return; e.preventDefault(); e.shiftKey ? loadChapter(S.ch - 1, 0, !audio.paused) : skip(-5); break;
+    case "ArrowRight": if (e.target.type === "range") return; e.preventDefault(); e.shiftKey ? loadChapter(S.ch + 1, 0, !audio.paused) : skip(5); break;
+    case "[": stepSpeed(-1); break;
+    case "]": stepSpeed(1); break;
+    case "-": setTextSize(S.settings.text_size - 2); break;
+    case "+": case "=": setTextSize(S.settings.text_size + 2); break;
+    case "f": case "F": resumeFollowing(); break;
+    case "Escape":
+      if (matchMedia("(max-width: 860px)").matches && chaptersOpen()) { setChaptersOpen(false); $("#toggle-chapters").focus(); }
+      else backToLibrary();
+      break;
+    default: return;
+  }
+});
+
+// Drag and drop: the desktop app reports real folder paths through window.onNativeDrop.
+let dragDepth = 0;
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
+window.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; dragDepth++; $("#drop").hidden = false; });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("#drop").hidden = true; } });
+window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0; $("#drop").hidden = true;
+  if (!S.inApp) toast("Dropping folders works in the Readalong app. Here, paste the folder path instead.", "error");
+});
+window.onNativeDrop = async ({ added, errors }) => {
+  dragDepth = 0; $("#drop").hidden = true;
+  await loadLibrary();
+  if (added.length) toast(added.length === 1 ? "Book added" : `${added.length} books added`);
+  for (const er of errors) toast(er, "error", 7000);
+  if (!$("#player").hidden && added.length) backToLibrary();
+};
+
+window.addEventListener("beforeunload", () => savePosition(true));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSoon(); });
+
+// ---------- start ----------
+loadLibrary().then(poll).catch((e) => { $("#empty").hidden = false; toast("Couldn't load the library: " + e.message, "error", 10000); });

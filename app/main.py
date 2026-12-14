@@ -1,0 +1,91 @@
+"""Readalong desktop window: the local server plus a native window that shows it."""
+import ctypes
+import json
+import sys
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import server  # noqa: E402
+
+ICON = Path(__file__).parent / "web" / "icon.ico"
+
+
+def quiet_console():
+    # pythonw has no console: libraries that print (download progress bars) would crash on None.
+    if sys.stdout is None or sys.stderr is None:
+        server.DATA.mkdir(parents=True, exist_ok=True)
+        sink = open(server.LOG_FILE, "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or sink
+        sys.stderr = sys.stderr or sink
+
+
+def single_instance():
+    """True if no other Readalong is running. Two copies would overwrite each other's saved positions."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    global _mutex  # kept alive for the life of the process
+    _mutex = k32.CreateMutexW(None, False, "Local\\ReadalongApp")
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        ctypes.windll.user32.MessageBoxW(None, "Readalong is already open.", "Readalong", 0x40)
+        return False
+    return True
+
+
+def set_icon(window):
+    """Give the window and its taskbar button the Readalong icon instead of Python's."""
+    try:
+        import clr  # noqa: F401  (pythonnet, installed with pywebview)
+        from System import Action
+        from System.Drawing import Icon
+        form = window.native
+        form.Invoke(Action(lambda: setattr(form, "Icon", Icon(str(ICON)))))
+    except Exception:
+        server.log("icon: " + traceback.format_exc())
+
+
+def bind(window):
+    """Runs once the window exists: icon, plus drag-and-drop of book folders."""
+    from webview.dom import DOMEventHandler
+
+    def on_drop(event):
+        added, errors = [], []
+        for f in event.get("dataTransfer", {}).get("files", []):
+            path = f.get("pywebviewFullPath")
+            if not path:
+                continue
+            book, err = server.add_book(path)
+            if book:
+                added.append(book["id"])
+            else:
+                errors.append(f"{Path(path).name}: {err}")
+        payload = json.dumps({"added": added, "errors": errors})
+        window.evaluate_js(f"window.onNativeDrop && window.onNativeDrop({payload})")
+
+    window.dom.document.events.dragover += DOMEventHandler(lambda e: None, True, True)
+    window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)
+
+
+def main():
+    quiet_console()
+    if not single_instance():
+        return
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Readalong.App")
+    import webview
+
+    _, url = server.start()
+    window = webview.create_window(
+        "Readalong", url, width=1180, height=800, min_size=(720, 520), background_color="#16140f",
+    )
+    server.window = window
+    window.events.shown += lambda: set_icon(window)  # the native form exists only from here
+    webview.start(bind, window, private_mode=False, storage_path=str(server.DATA / "webview"))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        server.log(traceback.format_exc())
+        raise

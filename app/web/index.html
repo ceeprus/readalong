@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>Readalong</title>
+<link rel="icon" href="/web/icon.svg">
+<link rel="stylesheet" href="/web/app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6.5" y="5" width="3.6" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.9" y="5" width="3.6" height="14" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6"/><path d="M3.5 3.5V8H8"/><text x="12" y="15.2" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif">15</text></symbol>
+    <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M20.5 12A8.5 8.5 0 1 1 18 6"/><path d="M20.5 3.5V8H16"/><text x="12" y="15.2" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none" font-family="Segoe UI, sans-serif">15</text></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M18 6v12l-9-6z" fill="currentColor"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14"/><path d="M6 6v12l9-6z" fill="currentColor"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  </defs>
+</svg>
+
+<!-- Library -->
+<main id="library" class="view" aria-labelledby="lib-title">
+  <header class="bar">
+    <h1 id="lib-title" class="brand"><img src="/web/icon.svg" alt="" width="26" height="26">Readalong</h1>
+    <div class="bar-actions">
+      <button class="btn icon ghost" id="open-settings" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></button>
+      <button class="btn primary" id="add-book"><svg><use href="#i-plus"/></svg>Add book folder</button>
+    </div>
+  </header>
+
+  <form id="path-form" class="path-form" hidden>
+    <label for="path-input">Folder path</label>
+    <div class="path-row">
+      <input id="path-input" type="text" spellcheck="false" autocomplete="off" placeholder="C:\Users\you\Audiobooks\Book title">
+      <button class="btn primary" type="submit">Add</button>
+      <button class="btn ghost" type="button" id="path-cancel">Cancel</button>
+    </div>
+  </form>
+
+  <section id="empty" class="empty" hidden>
+    <h2>Add your first audiobook</h2>
+    <p>Pick a folder of audio files (MP3, M4B, FLAC and more). Readalong writes the text for each chapter, then plays the audio with the text highlighted as it's read.</p>
+    <div class="empty-actions">
+      <button class="btn primary" id="add-book-empty"><svg><use href="#i-plus"/></svg>Add book folder</button>
+      <button class="link" id="show-path-empty">or paste a folder path</button>
+    </div>
+    <p class="hint">You can also drop a folder onto this window.</p>
+  </section>
+
+  <ul id="books" class="books" aria-label="Books"></ul>
+  <p class="path-link"><button class="link" id="show-path">Paste a folder path instead</button></p>
+</main>
+
+<!-- Player -->
+<main id="player" class="view" hidden aria-labelledby="book-title">
+  <header class="bar">
+    <button class="btn icon ghost" id="back" aria-label="Back to library" title="Library (Esc)"><svg><use href="#i-left"/></svg></button>
+    <div class="titles">
+      <h1 id="book-title"></h1>
+      <p id="chapter-title" class="sub"></p>
+    </div>
+    <div class="bar-actions">
+      <button class="btn icon ghost" id="toggle-chapters" aria-label="Chapters" aria-expanded="true" aria-controls="chapters" title="Chapters"><svg><use href="#i-list"/></svg></button>
+    </div>
+  </header>
+
+  <div class="stage">
+    <nav id="chapters" class="chapters" aria-label="Chapters">
+      <div id="chapter-job" class="chapter-job" hidden></div>
+      <ol id="chapter-list"></ol>
+    </nav>
+    <div class="reader-wrap">
+      <article id="reader" class="reader" tabindex="-1" aria-live="off"></article>
+      <button class="btn follow" id="follow" hidden><svg><use href="#i-target"/></svg>Back to current line</button>
+    </div>
+  </div>
+
+  <footer class="transport" aria-label="Playback">
+    <div class="scrub">
+      <span id="t-now" class="time">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position in chapter">
+      <span id="t-left" class="time">-0:00</span>
+    </div>
+    <div class="controls">
+      <button class="btn speed ghost" id="speed" aria-label="Playback speed" title="Speed ( [ and ] )">1×</button>
+      <div class="main-controls">
+        <button class="btn icon ghost" id="prev" aria-label="Previous chapter" title="Previous chapter"><svg><use href="#i-prev"/></svg></button>
+        <button class="btn icon ghost" id="rew" aria-label="Back 15 seconds" title="Back 15 s (Left arrow: 5 s)"><svg><use href="#i-back"/></svg></button>
+        <button class="btn play" id="play" aria-label="Play"><svg class="ic-play"><use href="#i-play"/></svg><svg class="ic-pause"><use href="#i-pause"/></svg></button>
+        <button class="btn icon ghost" id="fwd" aria-label="Forward 15 seconds" title="Forward 15 s (Right arrow: 5 s)"><svg><use href="#i-fwd"/></svg></button>
+        <button class="btn icon ghost" id="next" aria-label="Next chapter" title="Next chapter"><svg><use href="#i-next"/></svg></button>
+      </div>
+      <div class="size-controls" role="group" aria-label="Text size">
+        <button class="btn ghost small" id="size-down" aria-label="Smaller text" title="Smaller text (-)">A</button>
+        <button class="btn ghost" id="size-up" aria-label="Larger text" title="Larger text (+)">A</button>
+      </div>
+    </div>
+  </footer>
+  <audio id="audio" preload="auto"></audio>
+</main>
+
+<!-- Settings -->
+<dialog id="settings" aria-labelledby="settings-title">
+  <form method="dialog">
+    <h2 id="settings-title">Settings</h2>
+    <label class="field">
+      <span>Language of the audiobooks</span>
+      <select id="lang"></select>
+      <small>Used when making text. Pick the language if detection gets it wrong.</small>
+    </label>
+    <label class="field">
+      <span>Text size <output id="size-out"></output></span>
+      <input id="text-size" type="range" min="14" max="36" step="1">
+    </label>
+    <div class="keys">
+      <h3>Keyboard</h3>
+      <dl>
+        <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 5 seconds</dd>
+        <dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next chapter</dd>
+        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster</dd>
+        <dt><kbd>-</kbd> <kbd>+</kbd></dt><dd>Smaller or larger text</dd>
+        <dt><kbd>F</kbd></dt><dd>Jump to the current line</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Back to the library</dd>
+      </dl>
+    </div>
+    <div class="dialog-actions"><button class="btn primary" value="close">Done</button></div>
+  </form>
+</dialog>
+
+<!-- Confirm -->
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button class="btn ghost" value="no">Cancel</button>
+      <button class="btn danger" value="yes" id="confirm-yes"></button>
+    </div>
+  </form>
+</dialog>
+
+<div id="drop" class="drop" hidden><p>Drop a book folder to add it</p></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+<script src="/web/app.js"></script>
+</body>
+</html>
