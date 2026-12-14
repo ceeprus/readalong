@@ -62,7 +62,7 @@ Click **Listen** (or **Resume** if you've listened before).
 
 When a chapter ends, the next one starts. Your place is saved every few seconds, so closing the app at any point is safe.
 
-**Translating a word.** Right-click a word for a menu with **Translate**, **Play from here**, **Copy** and **Search on Google** (`Shift+F10` opens it from the keyboard). Or double-click a word (or drag over a phrase) and click **Translate**, or press `T`. With nothing selected, `T` translates the line being read. Playback pauses while the translation is open and carries on when you close it (`Esc` or click outside). The first time, Readalong asks before turning translation on, because it sends the words you chose to Google Translate. Nothing else leaves your computer.
+**Translating a word.** Right-click a word for a menu with **Translate**, **Play from here**, **Copy** and **Search on Google** (`Shift+F10` opens it from the keyboard). Or just double-click a word or drag over a phrase: the translation appears straight away. Press `T` to translate from the keyboard. With nothing selected, `T` translates the line being read. Playback pauses while the translation is open and carries on when you close it (`Esc` or click outside). The first time, Readalong asks before turning translation on, because it sends the words you chose to Google Translate. Nothing else leaves your computer.
 
 Press `?` at any time to see every keyboard shortcut.
 

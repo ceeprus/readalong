@@ -175,7 +175,7 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 .cue.past { color: var(--text-2); }
 /* Like a native app: controls are not selectable, the reading text and form fields are. */
 body { user-select: none; }
-.reader, input, textarea, .tr-pop { user-select: text; }
+.reader, input, textarea, .tr-text, .tr-body dd { user-select: text; } /* only the translation itself can be copied from the popup */
 .reader ::selection { background: #e3a84b4d; color: #fff6e6; } /* warm, matching the palette, not the default blue */
 .cue.now { background: var(--accent-soft); color: #fff6e6; box-shadow: inset 0 -2px 0 var(--accent); }
 @media (hover: hover) and (pointer: fine) {
@@ -226,13 +226,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 
 /* ---------- translation ---------- */
 /* Both float over the text, anchored to the selection; they grow from the side that touches it. */
-.tr-trigger, .tr-pop { position: absolute; z-index: 4; }
-.tr-trigger {
-  min-height: 30px; padding: 0 12px; font-size: 13px; border-radius: 999px;
-  background: var(--surface-2); box-shadow: 0 4px 16px #0008;
-  opacity: 1; scale: 1; transition: opacity 120ms var(--out), scale 120ms var(--out);
-}
-@starting-style { .tr-trigger { opacity: 0; scale: 0.95; } }
+.tr-pop { position: absolute; z-index: 4; }
 .tr-pop {
   width: min(380px, calc(100% - 32px)); padding: 14px 16px 16px; border-radius: var(--r);
   background: var(--surface-2); border: 1px solid var(--line-strong); box-shadow: 0 12px 40px #000a;
@@ -345,5 +339,5 @@ kbd { font: 12px var(--ui); padding: 1px 6px; border: 1px solid var(--line-stron
   .play svg, #mute svg { transition: opacity 120ms ease; scale: 1 !important; filter: none !important; }
   .bar-track.indeterminate .bar-fill { animation: none; width: 100%; opacity: 0.5; }
   .bar-fill { transition: none; }
-  .toast, .follow, dialog, .chapters, .tr-pop, .tr-trigger, .ctx { translate: none !important; scale: 1 !important; }
+  .toast, .follow, dialog, .chapters, .tr-pop, .ctx { translate: none !important; scale: 1 !important; }
 }

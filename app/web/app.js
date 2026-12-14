@@ -374,7 +374,7 @@ async function loadChapter(i, t = 0, play = true) {
 async function loadText(i) {
   const reader = $("#reader");
   S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null;
-  $("#tr-pop").hidden = true; $("#tr-trigger").hidden = true; $("#ctx").hidden = true; // the text they pointed at is gone
+  $("#tr-pop").hidden = true; $("#ctx").hidden = true; // the text they pointed at is gone
   $("#follow").hidden = true;
   let data = { cues: null };
   try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) { toast(e.message, "error"); }
@@ -601,7 +601,7 @@ function setMediaSession() {
 }
 
 function backToLibrary() {
-  $("#tr-pop").hidden = true; $("#tr-trigger").hidden = true;
+  $("#tr-pop").hidden = true;
   savePosition();
   audio.pause();
   const was = S.book?.id;
@@ -664,7 +664,8 @@ const reader = $("#reader");
 let seekTimer = null;
 reader.addEventListener("click", (e) => {
   if (isNarrow() && chaptersOpen()) return setChaptersOpen(false); // tap outside closes the drawer
-  if (!$("#tr-pop").hidden) return closeTranslate(); // a click outside the popup closes it
+  // A click outside the popup closes it, but not the click that ends a new selection (that one translates).
+  if (!$("#tr-pop").hidden) return getSelection().toString() ? undefined : closeTranslate();
   if (swallowClick) { swallowClick = false; return; }
   clearTimeout(seekTimer);
   const span = e.target.closest(".cue");
@@ -682,7 +683,7 @@ reader.addEventListener("click", (e) => {
 });
 
 // ---------- translation ----------
-const trPop = $("#tr-pop"), trTrigger = $("#tr-trigger");
+const trPop = $("#tr-pop");
 let trResume = false, trText = "", trAnchor = null;
 
 function readerSelection() {
@@ -705,13 +706,34 @@ function placeNear(node, rect, prefer = "below") {
   node.style.transformOrigin = top === below ? "top center" : "bottom center"; // grow from the selection's side
 }
 
-function showTrigger() {
-  if (!trPop.hidden) return;
+// Selecting text with the mouse translates it straight away (once translation is allowed).
+// Grow a selection that starts or ends inside a word to whole words ("hese are th" -> "These are they").
+function snapToWords() {
+  const s = getSelection();
+  if (!s.rangeCount || s.isCollapsed) return;
+  const r = s.getRangeAt(0).cloneRange();
+  const seg = new Intl.Segmenter(undefined, { granularity: "word" });
+  const edge = (node, off, atEnd) => {
+    if (node.nodeType !== Node.TEXT_NODE) return off;
+    for (const w of seg.segment(node.data)) {
+      const end = w.index + w.segment.length;
+      if (w.isWordLike && off > w.index && off < end) return atEnd ? end : w.index;
+    }
+    return off;
+  };
+  r.setStart(r.startContainer, edge(r.startContainer, r.startOffset, false));
+  r.setEnd(r.endContainer, edge(r.endContainer, r.endOffset, true));
+  s.removeAllRanges(); s.addRange(r);
+}
+
+function autoTranslate() {
+  snapToWords();
   const sel = readerSelection();
-  if (!sel) { trTrigger.hidden = true; return; }
+  if (!sel) return;
   stopFollowing(); // selecting is reading: don't scroll the text out from under the selection
-  trTrigger.hidden = false;
-  placeNear(trTrigger, sel.rect, "above");
+  if (!trPop.hidden && sel.text === trText) return;
+  if (!S.settings.translate && localStorage.getItem("translate-declined")) return; // they said "Not now"
+  openTranslate(sel.text, sel.rect);
 }
 
 function langName(code) { return (S.langs || {})[code] || code; }
@@ -734,7 +756,6 @@ async function runTranslate() {
 }
 
 function openTranslate(text, rect) {
-  trTrigger.hidden = true;
   trText = text; trAnchor = rect;
   trResume = !audio.paused;
   audio.pause(); // reading a translation and listening at once does not work
@@ -749,7 +770,7 @@ function openTranslate(text, rect) {
         try { S.settings = await api("/settings", { method: "POST", body: { translate: true } }); runTranslate(); }
         catch (e) { toast(e.message, "error"); }
       } }, "Turn on translation"),
-      el("button", { class: "btn ghost", onclick: closeTranslate }, "Not now")));
+      el("button", { class: "btn ghost", onclick: () => { localStorage.setItem("translate-declined", "1"); closeTranslate(); } }, "Not now")));
     placeNear(trPop, rect);
   }
   $("#tr-close").focus();
@@ -801,7 +822,6 @@ function insideSelection(x, y) {
 
 function openCtx(x, y) {
   closeTranslate();
-  trTrigger.hidden = true;
   const has = !!readerSelection();
   ctx.querySelector('[data-act="copy"]').hidden = !has;
   ctx.querySelector('[data-act="search"]').hidden = !has;
@@ -886,15 +906,10 @@ function openCtxFromKeyboard() {
   openCtx(r.left, r.bottom + 4);
 }
 
-reader.addEventListener("mouseup", () => setTimeout(showTrigger, 0)); // after the selection settles
-reader.addEventListener("keyup", (e) => { if (e.shiftKey) showTrigger(); });
-document.addEventListener("selectionchange", () => { if (!getSelection().toString()) trTrigger.hidden = true; });
+reader.addEventListener("mouseup", (e) => { if (e.button === 0) setTimeout(autoTranslate, 0); }); // after the selection settles
 reader.addEventListener("scroll", () => {
-  if (!trTrigger.hidden) showTrigger(); // keep the button on the selection as the text moves
   if (!trPop.hidden && !programmaticScroll) closeTranslate();
 }, { passive: true });
-trTrigger.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection when clicking it
-trTrigger.addEventListener("click", translateSelectionOrLine);
 $("#tr-close").addEventListener("click", closeTranslate);
 for (const ev of ["wheel", "touchmove"]) reader.addEventListener(ev, stopFollowing, { passive: true });
 // Keyboard scrolling of the text counts as reading ahead too. (A plain scroll listener would also
