@@ -27,12 +27,37 @@ LANGS = {"": "Detect automatically", "en": "English", "tr": "Turkish", "de": "Ge
          "es": "Spanish", "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "ru": "Russian",
          "ar": "Arabic", "ja": "Japanese", "zh": "Chinese"}
 
+TRANSLATE_LANGS = {
+    "af": "Afrikaans", "sq": "Albanian", "am": "Amharic", "ar": "Arabic", "hy": "Armenian", "az": "Azerbaijani",
+    "eu": "Basque", "be": "Belarusian", "bn": "Bengali", "bs": "Bosnian", "bg": "Bulgarian", "ca": "Catalan",
+    "zh-CN": "Chinese (Simplified)", "zh-TW": "Chinese (Traditional)", "hr": "Croatian", "cs": "Czech",
+    "da": "Danish", "nl": "Dutch", "en": "English", "eo": "Esperanto", "et": "Estonian", "fil": "Filipino",
+    "fi": "Finnish", "fr": "French", "gl": "Galician", "ka": "Georgian", "de": "German", "el": "Greek",
+    "gu": "Gujarati", "ht": "Haitian Creole", "ha": "Hausa", "he": "Hebrew", "hi": "Hindi", "hu": "Hungarian",
+    "is": "Icelandic", "id": "Indonesian", "ga": "Irish", "it": "Italian", "ja": "Japanese", "kn": "Kannada",
+    "kk": "Kazakh", "km": "Khmer", "ko": "Korean", "ku": "Kurdish", "ky": "Kyrgyz", "lo": "Lao", "la": "Latin",
+    "lv": "Latvian", "lt": "Lithuanian", "mk": "Macedonian", "ms": "Malay", "ml": "Malayalam", "mt": "Maltese",
+    "mr": "Marathi", "mn": "Mongolian", "my": "Myanmar (Burmese)", "ne": "Nepali", "no": "Norwegian",
+    "fa": "Persian", "pl": "Polish", "pt": "Portuguese", "pa": "Punjabi", "ro": "Romanian", "ru": "Russian",
+    "sr": "Serbian", "si": "Sinhala", "sk": "Slovak", "sl": "Slovenian", "so": "Somali", "es": "Spanish",
+    "sw": "Swahili", "sv": "Swedish", "tg": "Tajik", "ta": "Tamil", "te": "Telugu", "th": "Thai",
+    "tr": "Turkish", "uk": "Ukrainian", "ur": "Urdu", "uz": "Uzbek", "vi": "Vietnamese", "cy": "Welsh",
+    "yi": "Yiddish", "yo": "Yoruba", "zu": "Zulu",
+}
+THEMES = ("warm", "amoled", "light", "purple")
+
 app = bottle.Bottle()
 lock = threading.RLock()
 window = None  # set by main.py when running inside the desktop window
 
 
-def log(msg):
+problems = 0  # problems logged since start; Settings shows it
+
+
+def log(msg, problem=True):
+    global problems
+    if problem:
+        problems += 1
     try:
         DATA.mkdir(parents=True, exist_ok=True)
         with open(LOG_FILE, "a", encoding="utf-8") as fh:
@@ -44,9 +69,11 @@ def log(msg):
 # ---------- saved state ----------
 
 def _default_state():
-    return {"books": [], "positions": {},
+    return {"books": [], "positions": {}, "highlights": {}, "read": {}, "durations": {},
             "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False,
-                         "translate": False, "translate_to": "en", "translate_fallback": "tr"}}
+                         "translate": False, "translate_to": "en", "translate_fallback": "tr",
+                         "theme": "warm", "auto_translate": False, "autoplay": True, "focus": True,
+                         "font": "serif"}}
 
 
 def load_state():
@@ -142,16 +169,36 @@ def names(files, folder):
     return [str(f.relative_to(folder).with_suffix("")).replace("\\", " / ") for f in files]
 
 
+def duration(f):
+    """Seconds of audio in a file, read from its header once and cached by size and time."""
+    st = f.stat()
+    key = str(f)
+    cached = state["durations"].get(key)
+    if cached and cached[0] == st.st_size and cached[1] == int(st.st_mtime):
+        return cached[2]
+    try:
+        import av
+        with av.open(key) as c:
+            d = (c.duration or 0) / 1_000_000
+    except Exception:
+        d = 0.0
+    with lock:
+        state["durations"][key] = [st.st_size, int(st.st_mtime), round(d, 2)]
+    return d
+
+
 def book_info(book):
     folder = Path(book["path"])
     files = chapters(book)
     labels = chapter_labels(names(files, folder))
     srt = tr.srt_paths(files)
     chs = [{"i": i, "name": labels[i], "file": str(f.relative_to(folder)),
-            "has_text": srt[f].exists()} for i, f in enumerate(files)]
+            "has_text": srt[f].exists(), "size": f.stat().st_size, "dur": duration(f)} for i, f in enumerate(files)]
     return {"id": book["id"], "title": folder.name.replace("_", " ").strip() or folder.name, "path": book["path"], "exists": folder.is_dir(),
             "chapters": chs, "with_text": sum(c["has_text"] for c in chs),
-            "position": state["positions"].get(book["id"])}
+            "position": state["positions"].get(book["id"]),
+            "size": sum(c["size"] for c in chs), "dur": sum(c["dur"] for c in chs),
+            "read": state["read"].get(book["id"], {}), "highlights": state["highlights"].get(book["id"], [])}
 
 
 # ---------- transcription jobs ----------
@@ -340,8 +387,16 @@ def web_file(name):
 def library():
     with lock:
         listed, settings_now, version = list(state["books"]), dict(state["settings"]), lib_version
-    return {"books": [book_info(b) for b in listed], "settings": settings_now, "langs": LANGS,
-            "version": version, "in_app": window is not None}
+    books = [book_info(b) for b in listed]
+    with lock:
+        if any(k not in DURATIONS_SAVED for k in state["durations"]):
+            DURATIONS_SAVED.update(state["durations"])
+            save_state()  # keep the probed lengths, so the next start is instant
+    return {"books": books, "settings": settings_now, "langs": LANGS, "translate_langs": TRANSLATE_LANGS,
+            "themes": THEMES, "version": version, "in_app": window is not None, "problems": problems}
+
+
+DURATIONS_SAVED = set()
 
 
 @app.post("/api/books")
@@ -355,6 +410,8 @@ def delete_book(bid):
     with lock:
         state["books"] = [b for b in state["books"] if b["id"] != bid]
         state["positions"].pop(bid, None)
+        state["highlights"].pop(bid, None)
+        state["read"].pop(bid, None)
         save_state()
         bump()
     return {"ok": True}
@@ -411,6 +468,71 @@ def position(bid):
     return {"ok": True}
 
 
+def _point(v):
+    if not (isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) and 0 <= x < 1_000_000 for x in v)):
+        bottle.abort(400, "Bad highlight")
+    return v
+
+
+@app.post("/api/books/<bid>/highlights")
+def save_highlights(bid):
+    items = body().get("highlights")
+    if not isinstance(items, list) or len(items) > 5000:
+        bottle.abort(400, "Bad highlights")
+    clean = []
+    for h in items:
+        if not isinstance(h, dict) or not isinstance(h.get("ch"), int):
+            bottle.abort(400, "Bad highlight")
+        clean.append({"id": str(h.get("id", ""))[:40], "ch": h["ch"], "a": _point(h.get("a")), "b": _point(h.get("b")),
+                      "text": str(h.get("text", ""))[:2000], "note": str(h.get("note", ""))[:5000],
+                      "at": float(h.get("at", 0)) if isinstance(h.get("at"), (int, float)) else time.time()})
+    with lock:
+        find_book(bid)
+        state["highlights"][bid] = clean
+        save_state()
+    return {"highlights": clean}
+
+
+@app.post("/api/books/<bid>/read")
+def mark_read(bid):
+    """{"chapters": [i, ...], "read": true|false|null}; null clears the mark (back to automatic)."""
+    data = body()
+    chs, val = data.get("chapters"), data.get("read")
+    if not isinstance(chs, list) or not all(isinstance(i, int) and 0 <= i < 100_000 for i in chs) or val not in (True, False, None):
+        bottle.abort(400, "Bad read mark")
+    with lock:
+        find_book(bid)
+        marks = state["read"].setdefault(bid, {})
+        for i in chs:
+            if val is None:
+                marks.pop(str(i), None)
+            else:
+                marks[str(i)] = val
+        save_state()
+        return {"read": marks}
+
+
+@app.post("/api/log")
+def client_log():
+    """Errors from the page (it has no console in the app window)."""
+    with lock:
+        if client_log.count >= 200:
+            return {"ok": False}
+        client_log.count += 1
+    log("page: " + str(body().get("message", ""))[:2000])
+    return {"ok": True}
+
+
+client_log.count = 0
+
+
+@app.post("/api/reveal-log")
+def reveal_log():
+    DATA.mkdir(parents=True, exist_ok=True)
+    os.startfile(str(DATA))
+    return {"ok": True}
+
+
 @app.post("/api/books/<bid>/transcribe")
 def start_job(bid):
     with lock:
@@ -444,7 +566,14 @@ def settings():
         if isinstance(data.get("translate"), bool):
             s["translate"] = data["translate"]
         for key in ("translate_to", "translate_fallback"):
-            if data.get(key) in LANGS and data[key]:
+            if data.get(key) in TRANSLATE_LANGS:
+                s[key] = data[key]
+        if data.get("theme") in THEMES:
+            s["theme"] = data["theme"]
+        if data.get("font") in ("serif", "sans"):
+            s["font"] = data["font"]
+        for key in ("auto_translate", "autoplay", "focus"):
+            if isinstance(data.get(key), bool):
                 s[key] = data[key]
         if isinstance(data.get("volume"), (int, float)) and math.isfinite(data["volume"]):
             s["volume"] = max(0.0, min(1.0, float(data["volume"])))

@@ -298,6 +298,20 @@ class Hardening(Api):
         self.assertEqual((s["volume"], s["muted"]), (0.0, True))
         self.call("/api/settings", {"volume": 1.0, "muted": False})
 
+    def test_highlights_read_marks_and_settings(self):
+        bid = self.call("/api/books", {"path": str(self.book)})[1]["book"]["id"]
+        h = {"id": "x1", "ch": 0, "a": [0, 2], "b": [1, 4], "text": "hi", "note": "n"}
+        saved = self.call(f"/api/books/{bid}/highlights", {"highlights": [h]})[1]["highlights"]
+        self.assertEqual((saved[0]["a"], saved[0]["note"]), ([0, 2], "n"))
+        self.assertEqual(self.call(f"/api/books/{bid}/highlights", {"highlights": [{"ch": 0, "a": [-1, 0], "b": [0, 0]}]})[0], 400)
+        self.assertEqual(self.call(f"/api/books/{bid}/read", {"chapters": [0, 1], "read": True})[1]["read"], {"0": True, "1": True})
+        self.assertEqual(self.call(f"/api/books/{bid}/read", {"chapters": [0], "read": None})[1]["read"], {"1": True})
+        s = self.call("/api/settings", {"theme": "purple", "font": "comic", "auto_translate": True, "translate_to": "ja"})[1]
+        self.assertEqual((s["theme"], s["font"], s["auto_translate"], s["translate_to"]), ("purple", "serif", True, "ja"))
+        self.call("/api/settings", {"theme": "warm", "auto_translate": False, "translate_to": "en"})
+        self.assertTrue(self.call("/api/log", {"message": "test"})[1]["ok"])
+        self.call(f"/api/books/{bid}", method="DELETE")
+
     def test_translate_is_off_until_turned_on(self):
         self.assertEqual(self.call("/api/translate", {"text": "hello"})[0], 403)
         s = self.call("/api/settings", {"translate_to": "xx", "translate_fallback": "tr"})[1]

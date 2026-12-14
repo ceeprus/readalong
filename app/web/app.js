@@ -2,7 +2,12 @@
 const TOKEN = document.querySelector('meta[name="token"]').content;
 const $ = (s) => document.querySelector(s);
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const SPEEDS = [0.75, 1, 1.15, 1.25, 1.5, 1.75, 2];
+const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.15, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+const reportError = (message) => fetch("/api/log", { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" },
+  body: JSON.stringify({ message }) }).catch(() => {});
+window.addEventListener("error", (e) => reportError(`${e.message} at ${e.filename}:${e.lineno}:${e.colno}`));
+window.addEventListener("unhandledrejection", (e) => reportError("unhandled: " + (e.reason?.stack || e.reason)));
 
 const S = {
   lib: null, version: -1, job: { state: "idle" },
@@ -48,6 +53,41 @@ function fmtEta(sec) {
   const m = Math.round(sec / 60);
   return m < 60 ? `about ${m} min left` : `about ${Math.floor(m / 60)} h ${m % 60} min left`;
 }
+function fmtSize(bytes) {
+  if (!bytes) return "0 MB";
+  return bytes >= 1e9 ? (bytes / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(bytes / 1e6)) + " MB";
+}
+function fmtLength(sec) {
+  const m = Math.round((sec || 0) / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+// A chapter counts as listened when marked read, or when your place is past it (unless marked unread).
+function chapterRead(b, i) {
+  const mark = (b.read || {})[i];
+  if (mark !== undefined) return mark;
+  return !!b.position && i < b.position.chapter;
+}
+function chapterDone(b, i) {
+  if (chapterRead(b, i)) return 1;
+  const pos = b.position, c = b.chapters[i];
+  return pos && pos.chapter === i && c?.dur ? Math.min(1, pos.time / c.dur) : 0;
+}
+function bookProgress(b) {
+  if (!b.dur) return 0;
+  return b.chapters.reduce((sum, c) => sum + chapterDone(b, c.i) * (c.dur || 0), 0) / b.dur;
+}
+async function markRead(chs, read) {
+  try {
+    const r = await api(`/books/${S.book.id}/read`, { method: "POST", body: { chapters: chs, read } });
+    S.book.read = r.read;
+    renderChapters();
+  } catch (e) { toast(e.message, "error"); }
+}
+// Live progress for the chapter being played, without rebuilding the list.
+function updateChapterBar() {
+  const bar = $("#chapter-list")?.children[S.ch]?.querySelector(".ch-bar i");
+  if (bar && S.book) bar.style.setProperty("--p", chapterDone(S.book, S.ch) * 100 + "%");
+}
 const prettyName = (stem) => stem.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
 
 function toast(msg, kind = "info", ms = 4500) {
@@ -91,6 +131,8 @@ async function loadLibrary() {
   if (saveVolume.t) Object.assign(S.settings, { volume: local.volume, muted: local.muted });
   S.inApp = data.in_app;
   S.langs = data.langs;
+  S.translateLangs = data.translate_langs;
+  S.problems = data.problems;
   applyTextSize();
   renderLibrary();
 }
@@ -139,7 +181,7 @@ function renderLibrary() {
     if (!b.exists) meta.push(el("span", { class: "warn" }, "Folder not found: " + b.path));
     else if (!total) meta.push(el("span", { class: "warn" }, "No audio files in this folder any more"));
     else {
-      meta.push(`${total} chapter${total === 1 ? "" : "s"} · `);
+      meta.push(`${total} chapter${total === 1 ? "" : "s"} · ${fmtLength(b.dur)} · ${fmtSize(b.size)} · `);
       meta.push(missing === 0 ? "text ready" : b.with_text === 0 ? "no text yet" : `text for ${b.with_text} of ${total}`);
       if (pos && b.chapters[pos.chapter]) meta.push(" · ", el("span", { class: "resume" }, `Stopped at ${b.chapters[pos.chapter].name}, ${fmt(pos.time)}`));
       const bad = S.job.failed?.[b.id];
@@ -161,14 +203,26 @@ function renderLibrary() {
     }
     if (b.exists) actions.push(el("button", { class: "btn icon ghost", "aria-label": `Show ${b.title} in Explorer`, title: "Show in Explorer", "data-focus-key": "dir-" + b.id,
       onclick: () => api("/reveal", { method: "POST", body: { book_id: b.id } }).catch((e) => toast(e.message, "error")) }, icon("folder")));
-    actions.push(el("button", { class: "btn icon ghost", "aria-label": `Remove ${b.title} from library`, title: "Remove from library", "data-focus-key": "rm-" + b.id,
-      onclick: () => removeBook(b) }, icon("trash")));
+    actions.push(el("button", { class: "btn icon ghost", "aria-label": `More for ${b.title}`, "aria-haspopup": "menu", title: "More", "data-focus-key": "rm-" + b.id,
+      onclick: (e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        openMenu([
+          { info: b.path },
+          { label: "Copy folder path", run: () => copyText(b.path) },
+          b.exists ? { label: "Show in Explorer", run: () => api("/reveal", { method: "POST", body: { book_id: b.id } }).catch((er) => toast(er.message, "error")) } : null,
+          { sep: true },
+          { label: "Remove from library…", danger: true, run: () => removeBook(b) },
+        ], r.right - 240, r.bottom + 4, { returnFocus: e.currentTarget });
+      } }, icon("down")));
 
+    const progress = bookProgress(b);
     const row = el("li", { class: "book" + (b.exists ? "" : " missing") },
-      el("div", { class: "book-main", title: b.path },
+      el("div", { class: "book-main" },
         el("button", { class: "book-title", disabled: !b.exists || !total, "data-focus-key": "title-" + b.id, onclick: () => openBook(b.id) }, b.title),
         el("p", { class: "book-meta" }, meta)),
-      el("div", { class: "book-actions" }, actions));
+      el("div", { class: "book-actions" }, actions),
+      progress > 0 ? el("div", { class: "book-progress", role: "progressbar", "aria-label": "Listened", "aria-valuemin": 0, "aria-valuemax": 100,
+        "aria-valuenow": Math.round(progress * 100), title: `${Math.round(progress * 100)}% listened` }, el("i", { style: `--p:${progress * 100}%` })) : null);
 
     if (j) {
       const [left, right] = jobLine(j);
@@ -328,8 +382,9 @@ function renderChapters() {
         loadChapter(c.i, 0, !audio.paused);
       } },
       el("span", { class: "num" }, String(c.i + 1)),
-      el("span", { class: "name", title: c.file }, prettyName(c.name)),
-      allReady ? null : el("span", { class: "state", title: c.has_text ? "Has text" : "No text yet" }, c.has_text ? icon("check") : "no text")))));
+      el("span", { class: "name" }, prettyName(c.name)),
+      allReady ? null : el("span", { class: "state", title: c.has_text ? "Has text" : "No text yet" }, c.has_text ? icon("check") : "no text"),
+      el("span", { class: "ch-bar", "aria-hidden": "true" }, el("i", { style: `--p:${chapterDone(S.book, c.i) * 100}%` }))))));
   renderChapterJob();
 }
 
@@ -402,6 +457,7 @@ async function loadText(i) {
   });
   frag.append(p);
   reader.replaceChildren(frag);
+  paintHighlights();
   quietScroll(() => { reader.scrollTop = 0; });
   syncText(true);
 }
@@ -555,13 +611,20 @@ function toggleMute() {
   saveVolume();
 }
 
+const speedLabel = (v) => (Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")) + "×";
 function showSpeed(v) {
-  const label = (Number.isInteger(v) ? v : v.toFixed(2).replace(/0$/, "")) + "×";
+  const label = speedLabel(v);
   $("#speed").textContent = label;
   $("#speed").setAttribute("aria-label", `Playback speed ${label}`);
 }
 function applyTextSize() {
   const px = S.settings.text_size;
+  const root = document.documentElement;
+  root.dataset.theme = S.settings.theme || "warm";
+  root.dataset.font = S.settings.font || "serif";
+  localStorage.setItem("theme", root.dataset.theme); // index.html applies it before the first paint
+  $("#reader").classList.toggle("focus-mode", S.settings.focus !== false);
+  $("#size-preview").style.fontSize = px + "px";
   document.documentElement.style.setProperty("--text-size", px + "px");
   $("#size-out").textContent = px + " px";
   $("#text-size").value = px;
@@ -589,7 +652,8 @@ function savePosition(beacon = false) {
   } else {
     api(`/books/${S.book.id}/position`, { method: "POST", body }).catch(() => {});
   }
-  if (S.book.position !== undefined) S.book.position = body;
+  S.book.position = body;
+  updateChapterBar();
   lastSaved = Date.now();
 }
 
@@ -628,11 +692,13 @@ function chaptersOpen() {
 // ---------- events ----------
 audio.addEventListener("play", () => { setPlaying(true); if (!raf) raf = requestAnimationFrame(tick); });
 audio.addEventListener("pause", () => { setPlaying(false); savePosition(); });
-audio.addEventListener("timeupdate", () => { if (!raf) { syncText(); updateTime(); } if (Date.now() - lastSaved > 5000 && !audio.paused) savePosition(); });
+audio.addEventListener("timeupdate", () => {
+  const bar = $("#chapter-list").children[S.ch]?.querySelector(".ch-bar i");
+  if (bar && S.book && !chapterRead(S.book, S.ch) && audio.duration) bar.style.setProperty("--p", (audio.currentTime / audio.duration) * 100 + "%"); if (!raf) { syncText(); updateTime(); } if (Date.now() - lastSaved > 5000 && !audio.paused) savePosition(); });
 audio.addEventListener("durationchange", updateTime);
 audio.addEventListener("seeked", () => syncText(true));
 audio.addEventListener("ended", () => {
-  if (S.ch < S.book.chapters.length - 1) loadChapter(S.ch + 1, 0, true);
+  if (S.ch < S.book.chapters.length - 1) loadChapter(S.ch + 1, 0, S.settings.autoplay !== false);
   else { savePosition(); toast("End of the book."); }
 });
 audio.addEventListener("error", () => { if (audio.getAttribute("src")) toast("This audio file can't be played. It may be damaged or in an unsupported format.", "error"); });
@@ -642,7 +708,11 @@ $("#rew").addEventListener("click", () => skip(-15));
 $("#fwd").addEventListener("click", () => skip(15));
 $("#prev").addEventListener("click", () => loadChapter(S.ch - 1, 0, !audio.paused));
 $("#next").addEventListener("click", () => loadChapter(S.ch + 1, 0, !audio.paused));
-$("#speed").addEventListener("click", () => { const i = SPEEDS.findIndex((s) => Math.abs(s - S.settings.speed) < 0.01); setSpeed(SPEEDS[(i + 1) % SPEEDS.length]); });
+$("#speed").addEventListener("click", (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  openMenu(SPEEDS.map((v) => ({ label: speedLabel(v), checked: Math.abs(v - (S.settings.speed || 1)) < 0.01, run: () => setSpeed(v) })),
+    r.left, r.top - 4, { returnFocus: e.currentTarget });
+});
 $("#mute").addEventListener("click", toggleMute);
 $("#volume").addEventListener("input", (e) => setVolume(e.target.value / 100)); // follows the pointer 1:1
 $("#size-down").addEventListener("click", () => setTextSize(S.settings.text_size - 2));
@@ -650,6 +720,24 @@ $("#size-up").addEventListener("click", () => setTextSize(S.settings.text_size +
 $("#back").addEventListener("click", backToLibrary);
 $("#follow").addEventListener("click", resumeFollowing);
 $("#toggle-chapters").addEventListener("click", () => setChaptersOpen(!chaptersOpen()));
+$("#chapter-list").addEventListener("contextmenu", (e) => {
+  const btn = e.target.closest(".chapter");
+  if (!btn) return;
+  e.preventDefault();
+  const i = [...$("#chapter-list").children].indexOf(btn.parentElement);
+  const read = chapterRead(S.book, i);
+  openMenu([
+    { label: read ? "Mark as not listened" : "Mark as listened", run: () => markRead([i], !read) },
+    i > 0 ? { label: "Mark everything before as listened", run: () => markRead([...Array(i).keys()], true) } : null,
+    { label: "Play from the start", run: () => loadChapter(i, 0, true) },
+  ], e.clientX, e.clientY, { returnFocus: btn });
+});
+// Ctrl + mouse wheel changes the text size, like in a browser.
+window.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey || $("#player").hidden) return;
+  e.preventDefault();
+  setTextSize(S.settings.text_size + (e.deltaY < 0 ? 1 : -1));
+}, { passive: false });
 
 const seek = $("#seek");
 seek.addEventListener("input", () => {
@@ -726,7 +814,6 @@ function snapToWords() {
 }
 
 function autoTranslate() {
-  snapToWords();
   const sel = readerSelection();
   if (!sel) return;
   stopFollowing(); // selecting is reading: don't scroll the text out from under the selection
@@ -791,16 +878,56 @@ function translateSelectionOrLine() {
   if (span) openTranslate(span.textContent, span.getBoundingClientRect());
 }
 
-// ---------- right-click menu ----------
+// ---------- menus ----------
+// One menu element serves the text, the chapter list, the speed button and the book rows.
 const ctx = $("#ctx");
-let ctxSpan = null; // the line the menu was opened on, for "Play from here"
+let menuReturn = null; // where focus goes back to when the menu closes
+
+function openMenu(items, x, y, { returnFocus = reader, focusFirst = true } = {}) {
+  closeTranslate(false);
+  ctx.replaceChildren(...items.filter(Boolean).map((it) => {
+    if (it.sep) return el("div", { class: "ctx-sep", role: "separator" });
+    if (it.info) return el("p", { class: "ctx-info" }, it.info);
+    const radio = it.checked !== undefined;
+    return el("button", { role: radio ? "menuitemradio" : "menuitem", "aria-checked": radio ? String(it.checked) : null,
+      tabindex: "-1", class: it.danger ? "danger" : null, onclick: () => { closeCtx(false); it.run(); } },
+    el("span", {}, it.label), it.kbd ? el("kbd", {}, it.kbd) : null);
+  }));
+  ctx.hidden = false;
+  const w = ctx.offsetWidth, h = ctx.offsetHeight;
+  const left = Math.max(8, Math.min(x, innerWidth - w - 8));
+  const top = y + h > innerHeight - 8 ? Math.max(8, y - h) : y;
+  ctx.style.left = left + "px";
+  ctx.style.top = top + "px";
+  ctx.style.transformOrigin = `${left < x ? "right" : "left"} ${top < y ? "bottom" : "top"}`; // grow from the pointer
+  menuReturn = returnFocus;
+  if (focusFirst) (ctx.querySelector('[aria-checked="true"]') || ctx.querySelector("button"))?.focus({ preventScroll: true });
+}
+function closeCtx(refocus = true) {
+  if (ctx.hidden) return;
+  ctx.hidden = true;
+  if (refocus) menuReturn?.focus({ preventScroll: true });
+}
+ctx.addEventListener("mousedown", (e) => e.preventDefault()); // clicking an item must not drop the text selection
+
+// ARIA menu keys: arrows move, Home/End jump, Esc and Tab close.
+ctx.addEventListener("keydown", (e) => {
+  const items = [...ctx.querySelectorAll("button")];
+  const i = items.indexOf(document.activeElement);
+  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
+  if (e.key === "ArrowDown") go(i + 1);
+  else if (e.key === "ArrowUp") go(i - 1);
+  else if (e.key === "Home") go(0);
+  else if (e.key === "End") go(items.length - 1);
+  else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeCtx(); }
+  e.stopPropagation(); // the player's own shortcuts must not fire while the menu is open
+});
 
 // Select the word under a point, using Intl.Segmenter so non-Latin text splits correctly.
 function selectWordAt(x, y) {
   const pos = document.caretPositionFromPoint?.(x, y);
-  const node = pos ? pos.offsetNode : document.caretRangeFromPoint?.(x, y)?.startContainer;
-  const offset = pos ? pos.offset : document.caretRangeFromPoint?.(x, y)?.startOffset;
-  if (!node || node.nodeType !== Node.TEXT_NODE || !reader.contains(node)) return false;
+  const node = pos?.offsetNode, offset = pos?.offset;
+  if (!node || node.nodeType !== Node.TEXT_NODE || !node.parentElement?.classList.contains("cue")) return false;
   const seg = new Intl.Segmenter(undefined, { granularity: "word" });
   for (const s of seg.segment(node.data)) {
     if (s.isWordLike && offset >= s.index && offset <= s.index + s.segment.length) {
@@ -819,75 +946,51 @@ function insideSelection(x, y) {
   return [...sel.getRangeAt(0).getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
 }
 
-function openCtx(x, y) {
-  closeTranslate();
-  const has = !!readerSelection();
-  ctx.querySelector('[data-act="copy"]').hidden = !has;
-  ctx.querySelector('[data-act="search"]').hidden = !has;
-  ctx.querySelector('[data-act="translate"]').firstChild.textContent = has ? "Translate" : "Translate this line";
-  ctx.querySelector('[data-act="play"]').hidden = !ctxSpan;
-  ctx.hidden = false;
-  const wrap = $(".reader-wrap").getBoundingClientRect();
-  const left = Math.min(x - wrap.left, wrap.width - ctx.offsetWidth - 8);
-  const top = Math.min(y - wrap.top, wrap.height - ctx.offsetHeight - 8);
-  ctx.style.left = Math.max(8, left) + "px";
-  ctx.style.top = Math.max(8, top) + "px";
-  ctx.style.transformOrigin = `${left < x - wrap.left ? "right" : "left"} ${top < y - wrap.top ? "bottom" : "top"}`;
-  ctx.querySelector("button:not([hidden])").focus();
+function playFrom(span) {
+  getSelection().removeAllRanges();
+  audio.currentTime = S.cues[+span.dataset.i].s;
+  resumeFollowing();
+  audio.play().catch(() => {});
 }
-function closeCtx(refocus = true) {
-  if (ctx.hidden) return;
-  ctx.hidden = true;
-  if (refocus) reader.focus({ preventScroll: true });
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); toast("Copied"); } catch { toast("Couldn't copy", "error"); }
+}
+const searchText = (t) => api("/search", { method: "POST", body: { text: t } }).catch((er) => toast(er.message, "error"));
+
+// The menu for the reading text: what is selected, or the line and highlight under the pointer.
+function textMenu(x, y, span, focusFirst = true) {
+  const sel = readerSelection();
+  const range = sel ? getSelection().getRangeAt(0).cloneRange() : null;
+  const hl = sel ? null : highlightAt(x, y);
+  openMenu([
+    hl?.note ? { info: hl.note } : null,
+    hl ? { label: hl.note ? "Edit note" : "Add note", run: () => editNote(hl) } : null,
+    hl ? { label: "Remove highlight", run: () => removeHighlight(hl) } : null,
+    hl ? { sep: true } : null,
+    { label: sel ? "Translate" : "Translate this line", kbd: "T",
+      run: () => (sel ? openTranslate(sel.text, sel.rect) : span && openTranslate(span.textContent, span.getBoundingClientRect())) },
+    sel ? { label: "Highlight", kbd: "H", run: () => addHighlight(range) } : null,
+    sel ? { label: "Add note", kbd: "N", run: () => { const h = addHighlight(range); if (h) editNote(h); } } : null,
+    span ? { label: "Play from here", run: () => playFrom(span) } : null,
+    sel ? { label: "Copy", kbd: "Ctrl+C", run: () => copyText(sel.text) } : null,
+    sel ? { label: "Search on Google", run: () => searchText(sel.text) } : null,
+  ], x, y, { focusFirst });
 }
 
 reader.addEventListener("contextmenu", (e) => {
   e.preventDefault(); // the reading text gets its own menu instead of the browser's
   clearTimeout(seekTimer);
-  ctxSpan = e.target.closest(".cue");
+  const span = e.target.closest(".cue");
   if (!insideSelection(e.clientX, e.clientY)) {
     getSelection().removeAllRanges();
-    if (ctxSpan) selectWordAt(e.clientX, e.clientY); // right-click on a word selects it, like a word processor
+    if (span && !highlightAt(e.clientX, e.clientY)) selectWordAt(e.clientX, e.clientY); // like a word processor
   }
-  if (!ctxSpan && !readerSelection()) return; // empty space: nothing to act on
+  if (!span && !readerSelection()) return; // empty space: nothing to act on
   stopFollowing(); // don't scroll the text away from the menu
-  openCtx(e.clientX, e.clientY);
+  textMenu(e.clientX, e.clientY, span);
 });
 
-ctx.addEventListener("click", async (e) => {
-  const act = e.target.closest("[data-act]")?.dataset.act;
-  if (!act) return;
-  const sel = readerSelection();
-  closeCtx(false);
-  if (act === "translate") {
-    if (sel) openTranslate(sel.text, sel.rect);
-    else if (ctxSpan) openTranslate(ctxSpan.textContent, ctxSpan.getBoundingClientRect());
-  } else if (act === "play" && ctxSpan) {
-    getSelection().removeAllRanges();
-    audio.currentTime = S.cues[+ctxSpan.dataset.i].s;
-    resumeFollowing();
-    audio.play().catch(() => {});
-  } else if (act === "copy" && sel) {
-    try { await navigator.clipboard.writeText(sel.text); toast("Copied"); } catch { toast("Couldn't copy", "error"); }
-  } else if (act === "search" && sel) {
-    api("/search", { method: "POST", body: { text: sel.text } }).catch((er) => toast(er.message, "error"));
-  }
-  if (act !== "translate") reader.focus({ preventScroll: true });
-});
-
-// ARIA menu keys: arrows move, Home/End jump, Esc and Tab close.
-ctx.addEventListener("keydown", (e) => {
-  const items = [...ctx.querySelectorAll("button:not([hidden])")];
-  const i = items.indexOf(document.activeElement);
-  const go = (n) => { e.preventDefault(); items[(n + items.length) % items.length].focus(); };
-  if (e.key === "ArrowDown") go(i + 1);
-  else if (e.key === "ArrowUp") go(i - 1);
-  else if (e.key === "Home") go(0);
-  else if (e.key === "End") go(items.length - 1);
-  else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeCtx(); }
-  e.stopPropagation(); // the player's own shortcuts must not fire while the menu is open
-});
-let swallowClick = false; // the click that closes the menu must not also jump the audio
+let swallowClick = false; // the click that closes a menu or popup must not also jump the audio
 // Any press outside an open menu or translation closes it (and drops the old selection), wherever it lands.
 document.addEventListener("mousedown", (e) => {
   if (!ctx.hidden && !ctx.contains(e.target)) { swallowClick = reader.contains(e.target); closeCtx(false); }
@@ -902,15 +1005,98 @@ window.addEventListener("resize", () => closeCtx(false));
 // Keyboard: Shift+F10 or the Menu key opens the menu on the selection, or on the line being read.
 function openCtxFromKeyboard() {
   const sel = readerSelection();
-  const span = sel ? null : S.spans[S.now];
-  ctxSpan = sel ? getSelection().anchorNode?.parentElement?.closest(".cue") : span;
+  const span = sel ? getSelection().anchorNode?.parentElement?.closest(".cue") : S.spans[S.now];
   const r = sel ? sel.rect : span?.getBoundingClientRect();
   if (!r) return;
   stopFollowing();
-  openCtx(r.left, r.bottom + 4);
+  textMenu(r.left, r.bottom + 4, span);
 }
 
-reader.addEventListener("mouseup", (e) => { if (e.button === 0) setTimeout(autoTranslate, 0); }); // after the selection settles
+// ---------- highlights and notes ----------
+// A highlight is stored as [line, character] at each end, so it survives re-rendering the text.
+function rangeToMark(r) {
+  const spans = S.spans.filter((s) => r.intersectsNode(s));
+  if (!spans.length) return null;
+  const f = spans[0], l = spans[spans.length - 1];
+  const a = [+f.dataset.i, r.startContainer.parentElement === f ? r.startOffset : 0];
+  const b = [+l.dataset.i, r.endContainer.parentElement === l ? r.endOffset : l.textContent.length];
+  return a[0] === b[0] && a[1] >= b[1] ? null : { a, b };
+}
+function markToRange(m) {
+  const ta = S.spans[m.a[0]]?.firstChild, tb = S.spans[m.b[0]]?.firstChild;
+  if (!ta || !tb) return null;
+  const r = new Range();
+  r.setStart(ta, Math.min(m.a[1], ta.length));
+  r.setEnd(tb, Math.min(m.b[1], tb.length));
+  return r;
+}
+function paintHighlights() {
+  if (!window.CSS?.highlights) return;
+  const plain = [], noted = [];
+  for (const h of S.book?.highlights || []) {
+    if (h.ch !== S.ch) continue;
+    const r = markToRange(h);
+    if (r) (h.note ? noted : plain).push(r);
+  }
+  CSS.highlights.set("mark", new Highlight(...plain));
+  CSS.highlights.set("mark-note", new Highlight(...noted));
+}
+async function saveHighlights() {
+  paintHighlights();
+  try {
+    const r = await api(`/books/${S.book.id}/highlights`, { method: "POST", body: { highlights: S.book.highlights } });
+    S.book.highlights = r.highlights;
+  } catch (e) { toast(e.message, "error"); }
+}
+function addHighlight(range) {
+  const m = range && rangeToMark(range);
+  if (!m) return null;
+  const h = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ch: S.ch, ...m,
+    text: range.toString().replace(/\s+/g, " ").trim().slice(0, 2000), note: "", at: Date.now() / 1000 };
+  S.book.highlights = [...(S.book.highlights || []), h];
+  getSelection().removeAllRanges();
+  saveHighlights();
+  return h;
+}
+function highlightAt(x, y) {
+  const pos = document.caretPositionFromPoint?.(x, y);
+  const span = pos?.offsetNode?.parentElement?.closest?.(".cue");
+  if (!span) return null;
+  const p = [+span.dataset.i, pos.offset];
+  const le = (u, v) => u[0] < v[0] || (u[0] === v[0] && u[1] <= v[1]);
+  return (S.book?.highlights || []).find((h) => h.ch === S.ch && le(h.a, p) && le(p, h.b)) || null;
+}
+function removeHighlight(h) {
+  S.book.highlights = S.book.highlights.filter((x) => x.id !== h.id);
+  saveHighlights();
+}
+function editNote(h) {
+  const d = $("#note");
+  $("#note-quote").textContent = h.text;
+  $("#note-text").value = h.note || "";
+  $("#note-delete").hidden = !h.note;
+  d.returnValue = "";
+  d.showModal();
+  d.addEventListener("close", () => {
+    if (d.returnValue === "save") h.note = $("#note-text").value.trim().slice(0, 5000);
+    else if (d.returnValue === "delete") h.note = "";
+    else return reader.focus({ preventScroll: true });
+    saveHighlights();
+    reader.focus({ preventScroll: true });
+  }, { once: true });
+}
+
+reader.addEventListener("mouseup", (e) => {
+  if (e.button !== 0) return;
+  setTimeout(() => { // after the selection settles
+    snapToWords();
+    const sel = readerSelection();
+    if (!sel) return;
+    stopFollowing(); // selecting is reading: don't scroll the text out from under the selection
+    if (S.settings.auto_translate) return autoTranslate();
+    textMenu(sel.rect.left, sel.rect.bottom + 6, null, false);
+  }, 0);
+});
 reader.addEventListener("scroll", () => {
   if (!trPop.hidden && !programmaticScroll) closeTranslate();
 }, { passive: true });
@@ -942,17 +1128,31 @@ $("#path-form").addEventListener("submit", async (e) => {
 $("#open-settings").addEventListener("click", () => {
   const sel = $("#lang");
   sel.replaceChildren(...Object.entries(S.langs || {}).map(([k, v]) => el("option", { value: k, selected: k === S.settings.lang }, v)));
-  const targets = Object.entries(S.langs || {}).filter(([k]) => k);
+  const targets = Object.entries(S.translateLangs || {});
   for (const [id, key] of [["#translate-to", "translate_to"], ["#translate-fallback", "translate_fallback"]]) {
     $(id).replaceChildren(...targets.map(([k, v]) => el("option", { value: k, selected: k === S.settings[key] }, v)));
   }
   $("#translate-on").checked = !!S.settings.translate;
+  $("#auto-translate").checked = !!S.settings.auto_translate;
+  $("#autoplay").checked = S.settings.autoplay !== false;
+  $("#focus").checked = S.settings.focus !== false;
+  for (const r of document.querySelectorAll('input[name="theme"]')) r.checked = r.value === (S.settings.theme || "warm");
+  for (const r of document.querySelectorAll('input[name="font"]')) r.checked = r.value === (S.settings.font || "serif");
+  $("#problems").textContent = S.problems ? `${S.problems} problem${S.problems === 1 ? "" : "s"} logged since Readalong started.` : "No problems logged since Readalong started.";
   $("#settings").showModal();
 });
 // Shortcuts stack over Settings as a second modal, so closing them leaves Settings open.
 $("#open-keys").addEventListener("click", () => { $("#keys").showModal(); });
 const saveSetting = (body) => api("/settings", { method: "POST", body }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error"));
 $("#translate-on").addEventListener("change", (e) => saveSetting({ translate: e.target.checked }));
+// appearance changes apply at once; the server keeps them
+const saveLook = (body) => { Object.assign(S.settings, body); applyTextSize(); saveSetting(body).then(applyTextSize); };
+for (const r of document.querySelectorAll('input[name="theme"]')) r.addEventListener("change", () => saveLook({ theme: r.value }));
+for (const r of document.querySelectorAll('input[name="font"]')) r.addEventListener("change", () => saveLook({ font: r.value }));
+$("#focus").addEventListener("change", (e) => saveLook({ focus: e.target.checked }));
+$("#auto-translate").addEventListener("change", (e) => saveSetting({ auto_translate: e.target.checked }));
+$("#autoplay").addEventListener("change", (e) => saveSetting({ autoplay: e.target.checked }));
+$("#open-log").addEventListener("click", () => api("/reveal-log", { method: "POST" }).catch((er) => toast(er.message, "error")));
 $("#translate-to").addEventListener("change", (e) => saveSetting({ translate_to: e.target.value }));
 $("#translate-fallback").addEventListener("change", (e) => saveSetting({ translate_fallback: e.target.value }));
 $("#lang").addEventListener("change", (e) => api("/settings", { method: "POST", body: { lang: e.target.value } }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error")));
@@ -986,7 +1186,15 @@ document.addEventListener("keydown", (e) => {
     case "ArrowDown": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) - 0.05); break;
     case "m": case "M": toggleMute(); break;
     case "t": case "T": translateSelectionOrLine(); break;
+    case "h": case "H": case "n": case "N": {
+      const sel = readerSelection();
+      if (!sel) return;
+      const h = addHighlight(getSelection().getRangeAt(0).cloneRange());
+      if (h && e.key.toLowerCase() === "n") editNote(h);
+      break;
+    }
     case "Escape":
+      if (!ctx.hidden) { closeCtx(); break; }
       if (!trPop.hidden) { closeTranslate(); break; }
       if (matchMedia("(max-width: 860px)").matches && chaptersOpen()) { setChaptersOpen(false); $("#toggle-chapters").focus(); }
       else backToLibrary();

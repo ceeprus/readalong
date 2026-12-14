@@ -7,6 +7,7 @@
 <title>Readalong</title>
 <link rel="icon" href="/web/icon.svg">
 <link rel="stylesheet" href="/web/app.css">
+<script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "warm";</script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -21,6 +22,7 @@
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
@@ -35,7 +37,7 @@
 <!-- Library -->
 <main id="library" class="view" aria-labelledby="lib-title">
   <header class="bar">
-    <h1 id="lib-title" class="brand"><img src="/web/icon.svg" alt="" width="26" height="26">Readalong</h1>
+    <h1 id="lib-title" class="sr-only">Library</h1>
     <div class="bar-actions">
       <button class="btn icon ghost" id="open-settings" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></button>
       <button class="btn primary" id="add-book"><svg><use href="#i-plus"/></svg>Add book folder</button>
@@ -69,12 +71,10 @@
 <main id="player" class="view" hidden aria-labelledby="book-title">
   <header class="bar">
     <button class="btn icon ghost" id="back" aria-label="Back to library" title="Library (Esc)"><svg><use href="#i-left"/></svg></button>
+    <button class="btn icon ghost" id="toggle-chapters" aria-label="Chapters" aria-expanded="true" aria-controls="chapters" title="Chapters"><svg><use href="#i-list"/></svg></button>
     <div class="titles">
       <h1 id="book-title"></h1>
       <p id="chapter-title" class="sub"></p>
-    </div>
-    <div class="bar-actions">
-      <button class="btn icon ghost" id="toggle-chapters" aria-label="Chapters" aria-expanded="true" aria-controls="chapters" title="Chapters"><svg><use href="#i-list"/></svg></button>
     </div>
   </header>
 
@@ -85,12 +85,6 @@
     </nav>
     <div class="reader-wrap">
       <article id="reader" class="reader" tabindex="-1" aria-live="off"></article>
-      <div class="ctx" id="ctx" role="menu" aria-label="Text actions" hidden>
-        <button role="menuitem" tabindex="-1" data-act="translate">Translate<kbd>T</kbd></button>
-        <button role="menuitem" tabindex="-1" data-act="play">Play from here</button>
-        <button role="menuitem" tabindex="-1" data-act="copy">Copy<kbd>Ctrl+C</kbd></button>
-        <button role="menuitem" tabindex="-1" data-act="search">Search on Google</button>
-      </div>
       <div class="tr-pop" id="tr-pop" role="dialog" aria-label="Translation" hidden>
         <button class="btn icon ghost tr-close" id="tr-close" aria-label="Close translation" title="Close (Esc)"><svg><use href="#i-x"/></svg></button>
         <p class="tr-src" id="tr-src"></p>
@@ -130,29 +124,67 @@
   <audio id="audio" preload="auto"></audio>
 </main>
 
+<div class="ctx" id="ctx" role="menu" aria-label="Menu" hidden></div>
+
+<!-- Note -->
+<dialog id="note" aria-labelledby="note-title">
+  <form method="dialog">
+    <h2 id="note-title">Note</h2>
+    <blockquote id="note-quote" class="note-quote"></blockquote>
+    <textarea id="note-text" rows="5" maxlength="5000" aria-label="Note text" placeholder="Your note"></textarea>
+    <div class="dialog-actions">
+      <button class="btn ghost danger-text" value="delete" id="note-delete">Delete note</button>
+      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Settings -->
 <dialog id="settings" class="wide" aria-labelledby="settings-title">
   <form method="dialog">
     <h2 id="settings-title">Settings</h2>
     <div class="settings-grid">
       <section>
-        <h3>Reading</h3>
+        <h3>Look</h3>
+        <div class="themes" role="radiogroup" aria-label="Theme">
+          <label class="theme-opt"><input type="radio" name="theme" value="warm"><span class="swatch" style="--a:#16140f;--b:#e3a84b"></span>Warm</label>
+          <label class="theme-opt"><input type="radio" name="theme" value="purple"><span class="swatch" style="--a:#1e1e1e;--b:#bb6bd9"></span>Gray and purple</label>
+          <label class="theme-opt"><input type="radio" name="theme" value="amoled"><span class="swatch" style="--a:#000;--b:#e3a84b"></span>Black (AMOLED)</label>
+          <label class="theme-opt"><input type="radio" name="theme" value="light"><span class="swatch" style="--a:#f6f4ef;--b:#985a08"></span>Light</label>
+        </div>
+        <div class="field">
+          <span>Text size <output id="size-out"></output></span>
+          <input id="text-size" type="range" min="14" max="36" step="1" aria-label="Text size">
+          <p id="size-preview" class="size-preview">The quick brown fox reads along.</p>
+        </div>
+        <div class="field" role="radiogroup" aria-label="Font">
+          <span>Font</span>
+          <div class="seg">
+            <label><input type="radio" name="font" value="serif"> Book (serif)</label>
+            <label><input type="radio" name="font" value="sans"> Clean (sans)</label>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="focus"> Dim the paragraphs not being read</label>
+      </section>
+      <section>
+        <h3>Listening</h3>
         <label class="field">
           <span>Language of the audiobooks</span>
           <select id="lang"></select>
           <small>Used when making text. Pick the language if detection gets it wrong.</small>
         </label>
-        <label class="field">
-          <span>Text size <output id="size-out"></output></span>
-          <input id="text-size" type="range" min="14" max="36" step="1">
-        </label>
-      </section>
-      <section>
-        <h3>Translation</h3>
-        <label class="check"><input type="checkbox" id="translate-on"> Translate selected words with Google Translate</label>
-        <small class="note">Off by default. When on, only the words you choose to translate are sent to Google.</small>
+        <label class="check"><input type="checkbox" id="autoplay"> Play the next chapter when one ends</label>
+        <h3 class="gap">Translation</h3>
+        <label class="check"><input type="checkbox" id="translate-on"> Translate with Google Translate</label>
+        <small class="note">Only the words you choose are sent to Google.</small>
+        <label class="check"><input type="checkbox" id="auto-translate"> Translate as soon as I select text</label>
+        <small class="note">Off: selecting shows a small menu (Translate, Highlight, Note, Copy).</small>
         <label class="sub-field"><span>Translate into</span><select id="translate-to"></select></label>
         <label class="sub-field"><span>If the text is already in that language, use</span><select id="translate-fallback"></select></label>
+        <h3 class="gap">Problems</h3>
+        <p id="problems" class="note-line"></p>
+        <button class="btn ghost small-btn" type="button" id="open-log">Open the log folder</button>
       </section>
     </div>
     <div class="dialog-actions">
@@ -173,7 +205,7 @@
           <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
           <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 5 seconds</dd>
           <dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next chapter</dd>
-          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster</dd>
+          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster (or click the speed for a list)</dd>
           <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Volume up or down</dd>
           <dt><kbd>M</kbd></dt><dd>Mute or unmute</dd>
         </dl>
@@ -183,9 +215,13 @@
         <dl>
           <dt><kbd>F</kbd></dt><dd>Jump to the current line</dd>
           <dt><kbd>-</kbd> <kbd>+</kbd></dt><dd>Smaller or larger text</dd>
+          <dt><kbd>Ctrl</kbd> + wheel</dt><dd>Smaller or larger text</dd>
+          <dt><kbd>H</kbd></dt><dd>Highlight the selection</dd>
+          <dt><kbd>N</kbd></dt><dd>Highlight it with a note</dd>
           <dt><kbd>T</kbd></dt><dd>Translate the selection, or the line being read</dd>
-          <dt>Double-click or drag</dt><dd>Translate the word or phrase</dd>
-          <dt>Right-click</dt><dd>Translate, play from here, copy or search</dd>
+          <dt>Select text</dt><dd>Translate, highlight, note, copy</dd>
+          <dt>Right-click text</dt><dd>The same, plus play from here</dd>
+          <dt>Right-click a chapter</dt><dd>Mark it as listened or not</dd>
           <dt><kbd>Shift</kbd> + <kbd>F10</kbd></dt><dd>The same menu from the keyboard</dd>
           <dt>Click a line</dt><dd>Jump there</dd>
         </dl>

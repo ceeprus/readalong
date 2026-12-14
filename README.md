@@ -49,6 +49,8 @@ Readalong remembers where you stopped in every book.
 | `↑` `↓` | Volume up or down |
 | `M` | Mute or unmute |
 | `T` | Translate the selected words, or the line being read |
+| `H` / `N` | Highlight the selection / highlight it with a note |
+| `Ctrl` + wheel | Text size |
 | `?` | Show all keyboard shortcuts |
 | `F` | Jump back to the current line |
 | `Esc` | Back to the library |

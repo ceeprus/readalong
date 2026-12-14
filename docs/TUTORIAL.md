@@ -62,7 +62,11 @@ Click **Listen** (or **Resume** if you've listened before).
 
 When a chapter ends, the next one starts. Your place is saved every few seconds, so closing the app at any point is safe.
 
-**Translating a word.** Right-click a word for a menu with **Translate**, **Play from here**, **Copy** and **Search on Google** (`Shift+F10` opens it from the keyboard). Or just double-click a word or drag over a phrase: the translation appears straight away. Press `T` to translate from the keyboard. With nothing selected, `T` translates the line being read. Playback pauses while the translation is open and carries on when you close it (`Esc` or click outside). The first time, Readalong asks before turning translation on, because it sends the words you chose to Google Translate. Nothing else leaves your computer.
+**Selecting text.** Double-click a word or drag over a phrase and a small menu appears: **Translate**, **Highlight**, **Add note**, **Copy** and **Search on Google**. Right-click a word for the same menu plus **Play from here** (`Shift+F10` opens it from the keyboard). With text selected, `T` translates it, `H` highlights it and `N` adds a note. With nothing selected, `T` translates the line being read.
+
+Highlights stay with the book. Highlights with a note get a dotted underline; right-click one to read, edit or remove the note. Playback pauses while a translation is open and carries on when you close it (`Esc` or click outside). The first time, Readalong asks before turning translation on, because it sends the words you chose to Google Translate. Nothing else leaves your computer. If you'd rather translate straight away when you select, turn on **Translate as soon as I select text** in Settings.
+
+**Chapters.** The list on the left shows a thin bar for how much of each chapter you've heard. Right-click a chapter to mark it as listened (or not), or to mark everything before it. The button next to the back arrow hides or shows the list. `Ctrl` + mouse wheel changes the text size.
 
 Press `?` at any time to see every keyboard shortcut.
 
@@ -70,10 +74,12 @@ Press `?` at any time to see every keyboard shortcut.
 
 Click the gear icon in the library.
 
+- **Look:** four themes (warm, gray and purple, black for AMOLED screens, light), the text size with a preview, a book or clean font, and whether paragraphs you're not reading are dimmed.
 - **Language of the audiobooks:** leave it on *Detect automatically* unless the text comes out in the wrong language. Then pick the language and make the text again (see below).
-- **Text size:** the same as the A buttons in the player.
-- **Translation:** on or off, the language to translate into, and the language to use instead when the text is already in that one. For example, *English* with *Turkish* as the fallback translates Turkish books into English and English books into Turkish.
-- **Keyboard shortcuts:** the button at the bottom lists them all.
+- **Play the next chapter when one ends:** on by default.
+- **Translation:** on or off, whether selecting translates straight away, the language to translate into (85 languages), and the language to use instead when the text is already in that one. For example, *English* with *Turkish* as the fallback translates Turkish books into English and English books into Turkish.
+- **Problems:** how many problems were logged since the app started, and a button that opens the log folder. Send `log.txt` (and `crash.txt` if there is one) along with a bug report.
+- **Keyboard shortcuts:** the button at the bottom lists them all (or press `?`).
 
 ## 7. Using the text in other players
 

@@ -41,6 +41,45 @@ def quiet_console():
         sys.stderr = sys.stderr or sink
 
 
+def crash_logging():
+    """Every failure ends up in log.txt: Python errors on any thread, and hard crashes (faulthandler)."""
+    import faulthandler
+    import threading
+    server.DATA.mkdir(parents=True, exist_ok=True)
+    global _fault_file  # must stay open for faulthandler
+    _fault_file = open(server.DATA / "crash.txt", "a", encoding="utf-8")
+    faulthandler.enable(_fault_file)
+    sys.excepthook = lambda t, e, tb: server.log("crash: " + "".join(traceback.format_exception(t, e, tb)))
+    threading.excepthook = lambda a: server.log(f"thread {a.thread.name}: " + "".join(
+        traceback.format_exception(a.exc_type, a.exc_value, a.exc_traceback)))
+
+
+def watch_webview(window):
+    """If the page's renderer dies, log it and reload instead of leaving a blank window."""
+    global _watching
+    if globals().get("_watching"):
+        return  # "loaded" fires again after every reload
+    _watching = True
+    try:
+        from System import Action, EventHandler
+        from Microsoft.Web.WebView2.Core import CoreWebView2ProcessFailedEventArgs
+        form = window.native
+
+        def hook():
+            core = form.browser.webview.CoreWebView2
+
+            def failed(_, args):
+                server.log(f"webview process failed: {args.ProcessFailedKind}")
+                try:
+                    core.Reload()
+                except Exception:
+                    pass
+            core.ProcessFailed += EventHandler[CoreWebView2ProcessFailedEventArgs](failed)
+        form.Invoke(Action(hook))
+    except Exception:
+        server.log("webview watch: " + traceback.format_exc())
+
+
 def single_instance():
     """True if no other Readalong is running. Two copies would overwrite each other's saved positions."""
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -94,17 +133,21 @@ def main():
     quiet_console()
     if not single_instance():
         return
+    crash_logging()
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Readalong.App")
     import webview
 
     _, url = server.start()
+    # the window's color before the page paints, matching the chosen theme so it never flashes
+    bg = {"amoled": "#000000", "light": "#f6f4ef", "purple": "#1e1e1e"}.get(server.state["settings"].get("theme"), "#16140f")
     window = webview.create_window(
-        "Readalong", url, width=1180, height=800, min_size=(720, 520), background_color="#16140f",
+        "Readalong", url, width=1180, height=800, min_size=(720, 520), background_color=bg,
         text_select=True,  # pywebview blocks all selection by default; app.css allows it only in the reading text
     )
     server.window = window
     # Set before the window first appears, so Python's icon never flashes on the taskbar.
     window.events.before_show += lambda: set_icon(window)
+    window.events.loaded += lambda: watch_webview(window)
     webview.start(bind, window, private_mode=False, storage_path=str(server.DATA / "webview"))
 
 
