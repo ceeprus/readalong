@@ -53,7 +53,7 @@ Speed on an NVIDIA RTX card is about 2 minutes of audio per second. A 24-hour bo
 
 Click **Listen** (or **Resume** if you've listened before).
 
-- The line being read is highlighted, and the text scrolls so it stays in view.
+- The line being read is highlighted, and the text scrolls so it stays in view. The paragraph it belongs to stays bright and the rest is dimmed, so your eye has one place to look.
 - **Click any sentence** to jump to it.
 - If you scroll away to read ahead, following pauses. Click **Back to current line** or press `F` to return.
 - The chapter list on the left shows a check mark next to chapters that have text. Click one to switch.

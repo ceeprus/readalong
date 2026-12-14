@@ -368,7 +368,7 @@ async function loadChapter(i, t = 0, play = true) {
 
 async function loadText(i) {
   const reader = $("#reader");
-  S.cues = []; S.spans = []; S.now = -1; S.follow = true;
+  S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null;
   $("#follow").hidden = true;
   let data = { cues: null };
   try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) { toast(e.message, "error"); }
@@ -378,12 +378,20 @@ async function loadText(i) {
   const frag = document.createDocumentFragment();
   frag.append(el("h2", {}, prettyName(S.book.chapters[i].name)));
   let p = el("p");
+  let words = 0;
   data.cues.forEach((c, n) => {
-    // A long pause in the narration starts a new paragraph.
-    if (n > 0 && c.s - data.cues[n - 1].e > 1.4 && p.childNodes.length) { frag.append(p); p = el("p"); }
+    // Narrators rarely pause long, so paragraphs come from sentence ends: break after a sentence once
+    // ~30 words have built up and the reader takes a breath, or at the latest after ~60 words.
+    const prev = data.cues[n - 1];
+    const sentenceEnd = prev && /[.?!]["')\]]?$/.test(prev.t);
+    // stretches the speech model left unpunctuated still break, at ~90 words
+    if (prev && ((sentenceEnd && ((words >= 30 && c.s - prev.e >= 0.25) || words >= 60)) || words >= 90)) {
+      frag.append(p); p = el("p"); words = 0;
+    }
     const span = el("span", { class: "cue", "data-i": n }, c.t);
     S.spans.push(span);
     p.append(span, " ");
+    words += c.t.split(/\s+/).length;
   });
   frag.append(p);
   reader.replaceChildren(frag);
@@ -422,6 +430,13 @@ function syncText(jump = false) {
     if (!s) continue;
     s.classList.toggle("now", k === n);
     s.classList.toggle("past", k < n);
+  }
+  // Focus: only the paragraph being read is at full contrast.
+  const para = S.spans[n]?.parentElement;
+  if (para !== S.para) {
+    S.para?.classList.remove("active");
+    para?.classList.add("active");
+    S.para = para;
   }
   if (S.follow) scrollToNow(jump);
 }

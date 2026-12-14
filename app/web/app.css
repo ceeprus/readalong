@@ -155,14 +155,17 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 .reader-wrap { flex: 1; position: relative; min-width: 0; }
 .reader {
   height: 100%; overflow-y: auto; outline: none;
-  padding: 40px max(28px, calc((100% - 40em) / 2)) 45vh;
+  padding: 40px max(28px, calc((100% - 34em) / 2)) 45vh; /* about 65 characters a line */
   font: var(--text-size)/1.7 var(--read);
   color: var(--text);
   /* soften lines cut off at the top edge while scrolling */
   mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
 }
 .reader h2 { font: 600 13px/1.4 var(--ui); letter-spacing: 0.02em; color: var(--text-3); margin-bottom: 1.4em; }
-.reader p { margin: 0 0 1em; }
+.reader p { margin: 0 0 1.15em; }
+/* Focus: while something is being read, other paragraphs step back so the eye has one place to go.
+   text-3 still reads at 5.4:1, so reading ahead stays easy. */
+.reader:has(p.active) p:not(.active) .cue:not(.now) { color: var(--text-3); }
 .cue {
   border-radius: 4px; padding: 0.05em 0.1em; margin: 0 -0.1em;
   box-decoration-break: clone; -webkit-box-decoration-break: clone;
