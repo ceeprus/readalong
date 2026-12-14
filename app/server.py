@@ -45,7 +45,8 @@ def log(msg):
 
 def _default_state():
     return {"books": [], "positions": {},
-            "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False}}
+            "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False,
+                         "translate": False, "translate_to": "en", "translate_fallback": "tr"}}
 
 
 def load_state():
@@ -311,6 +312,7 @@ def check_token():
 @app.error(403)
 @app.error(400)
 @app.error(500)
+@app.error(502)
 def json_error(err):
     bottle.response.content_type = "application/json"
     return json.dumps({"error": err.body or str(err.status_code)})
@@ -439,6 +441,11 @@ def settings():
             s["lang"] = data["lang"]
         if isinstance(data.get("text_size"), (int, float)):
             s["text_size"] = max(14, min(36, int(data["text_size"])))
+        if isinstance(data.get("translate"), bool):
+            s["translate"] = data["translate"]
+        for key in ("translate_to", "translate_fallback"):
+            if data.get(key) in LANGS and data[key]:
+                s[key] = data[key]
         if isinstance(data.get("volume"), (int, float)) and math.isfinite(data["volume"]):
             s["volume"] = max(0.0, min(1.0, float(data["volume"])))
         if isinstance(data.get("muted"), bool):
@@ -447,6 +454,52 @@ def settings():
             s["speed"] = max(0.5, min(3.0, float(data["speed"])))
         save_state()
         return s
+
+
+TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&dt=bd&dj=1&tl="
+_translations = {}
+
+
+def google_translate(text, target):
+    """Google Translate's free web endpoint (no key; unofficial, may change). Text goes in the POST
+    body, not the URL. Returns (translation, detected source language, dictionary entries)."""
+    import urllib.parse
+    import urllib.request
+    req = urllib.request.Request(
+        TRANSLATE_URL + urllib.parse.quote(target), data=urllib.parse.urlencode({"q": text}).encode(),
+        headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/x-www-form-urlencoded;charset=utf-8"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        d = json.loads(r.read().decode("utf-8"))
+    out = "".join(s.get("trans", "") for s in d.get("sentences", []))
+    meanings = [{"pos": e.get("pos", ""), "terms": e.get("terms", [])[:5]} for e in (d.get("dict") or [])[:3]]
+    return out, d.get("src", ""), meanings
+
+
+@app.post("/api/translate")
+def translate():
+    with lock:
+        s = dict(state["settings"])
+    if not s.get("translate"):
+        bottle.abort(403, "Translation is turned off in Settings.")
+    text = " ".join(str(body().get("text", "")).split())[:500]
+    if not text:
+        bottle.abort(400, "Nothing selected to translate.")
+    key = (text, s["translate_to"], s["translate_fallback"])
+    if key not in _translations:
+        try:
+            out, src, meanings = google_translate(text, s["translate_to"])
+            target = s["translate_to"]
+            # already in the target language (an English book with English as target): use the fallback
+            if src == target and s["translate_fallback"] != target:
+                out, src, meanings = google_translate(text, s["translate_fallback"])
+                target = s["translate_fallback"]
+        except Exception as e:
+            log("translate: " + repr(e))
+            bottle.abort(502, "Couldn't reach Google Translate. Check the internet connection.")
+        if len(_translations) > 500:
+            _translations.clear()
+        _translations[key] = {"text": text, "translation": out, "from": src, "to": target, "meanings": meanings}
+    return _translations[key]
 
 
 @app.post("/api/pick-folder")

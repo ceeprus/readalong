@@ -137,6 +137,7 @@ function renderLibrary() {
     const pos = b.position;
     const meta = [];
     if (!b.exists) meta.push(el("span", { class: "warn" }, "Folder not found: " + b.path));
+    else if (!total) meta.push(el("span", { class: "warn" }, "No audio files in this folder any more"));
     else {
       meta.push(`${total} chapter${total === 1 ? "" : "s"} · `);
       meta.push(missing === 0 ? "text ready" : b.with_text === 0 ? "no text yet" : `text for ${b.with_text} of ${total}`);
@@ -153,7 +154,7 @@ function renderLibrary() {
       actions.push(el("button", { class: "btn" + (b.with_text ? "" : " primary"), "data-focus-key": "make-" + b.id, onclick: () => startJob(b.id) },
         b.with_text ? `Make text for ${missing} more` : "Make text"));
     }
-    if (b.exists && (b.with_text > 0 || missing === 0)) {
+    if (b.exists && total && (b.with_text > 0 || missing === 0)) {
       actions.push(el("button", { class: "btn primary", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, pos ? "Resume" : "Listen"));
     } else if (b.exists && total) {
       actions.push(el("button", { class: "btn", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, "Listen"));
@@ -373,6 +374,7 @@ async function loadChapter(i, t = 0, play = true) {
 async function loadText(i) {
   const reader = $("#reader");
   S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null;
+  $("#tr-pop").hidden = true; $("#tr-trigger").hidden = true; // the text they pointed at is gone
   $("#follow").hidden = true;
   let data = { cues: null };
   try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) { toast(e.message, "error"); }
@@ -599,6 +601,7 @@ function setMediaSession() {
 }
 
 function backToLibrary() {
+  $("#tr-pop").hidden = true; $("#tr-trigger").hidden = true;
   savePosition();
   audio.pause();
   const was = S.book?.id;
@@ -658,16 +661,125 @@ seek.addEventListener("input", () => {
 seek.addEventListener("change", () => { seeking = false; syncText(true); savePosition(); });
 
 const reader = $("#reader");
+let seekTimer = null;
 reader.addEventListener("click", (e) => {
   if (isNarrow() && chaptersOpen()) return setChaptersOpen(false); // tap outside closes the drawer
+  if (!$("#tr-pop").hidden) return closeTranslate(); // a click outside the popup closes it
+  clearTimeout(seekTimer);
   const span = e.target.closest(".cue");
-  if (!span || getSelection().toString()) return; // let people select text without jumping
-  const c = S.cues[+span.dataset.i];
-  audio.currentTime = c.s;
-  S.follow = true; $("#follow").hidden = true;
-  syncText(true);
-  if (audio.paused) audio.play().catch(() => {});
+  // A double-click selects a word to translate, so its first click must not jump the audio:
+  // wait a moment and only seek if no second click and no selection followed.
+  if (!span || e.detail > 1 || getSelection().toString()) return;
+  seekTimer = setTimeout(() => {
+    if (getSelection().toString()) return;
+    const c = S.cues[+span.dataset.i];
+    audio.currentTime = c.s;
+    S.follow = true; $("#follow").hidden = true;
+    syncText(true);
+    if (audio.paused) audio.play().catch(() => {});
+  }, 230);
 });
+
+// ---------- translation ----------
+const trPop = $("#tr-pop"), trTrigger = $("#tr-trigger");
+let trResume = false, trText = "", trAnchor = null;
+
+function readerSelection() {
+  const sel = getSelection();
+  const text = sel.toString().replace(/\s+/g, " ").trim();
+  if (!text || !sel.rangeCount || !reader.contains(sel.anchorNode)) return null;
+  return { text: text.slice(0, 500), rect: sel.getRangeAt(0).getBoundingClientRect() };
+}
+
+// Place a floating element next to the anchor rect (viewport coordinates), inside the reader area.
+function placeNear(node, rect, prefer = "below") {
+  const wrap = $(".reader-wrap").getBoundingClientRect();
+  const h = node.offsetHeight, w = node.offsetWidth, gap = 8;
+  const below = rect.bottom - wrap.top + gap, above = rect.top - wrap.top - h - gap;
+  const fitsBelow = below + h < wrap.height - 8, fitsAbove = above > 8;
+  const top = prefer === "below" ? (fitsBelow || !fitsAbove ? below : above) : (fitsAbove || !fitsBelow ? above : below);
+  const left = Math.max(12, Math.min(wrap.width - w - 12, rect.left - wrap.left + rect.width / 2 - w / 2));
+  node.style.top = Math.max(8, top) + "px";
+  node.style.left = left + "px";
+  node.style.transformOrigin = top === below ? "top center" : "bottom center"; // grow from the selection's side
+}
+
+function showTrigger() {
+  if (!trPop.hidden) return;
+  const sel = readerSelection();
+  if (!sel) { trTrigger.hidden = true; return; }
+  stopFollowing(); // selecting is reading: don't scroll the text out from under the selection
+  trTrigger.hidden = false;
+  placeNear(trTrigger, sel.rect, "above");
+}
+
+function langName(code) { return (S.langs || {})[code] || code; }
+
+async function runTranslate() {
+  const bodyEl = $("#tr-body");
+  bodyEl.replaceChildren(el("p", { class: "tr-loading" }, "Translating…"));
+  placeNear(trPop, trAnchor);
+  try {
+    const r = await api("/translate", { method: "POST", body: { text: trText } });
+    if (trPop.hidden || r.text !== trText.replace(/\s+/g, " ").trim().slice(0, 500)) return; // closed or replaced meanwhile
+    const kids = [el("p", { class: "tr-text", lang: r.to }, r.translation),
+      el("p", { class: "tr-langs" }, `${langName(r.from)} → ${langName(r.to)} · Google Translate`)];
+    if (r.meanings.length) kids.push(el("dl", {}, r.meanings.flatMap((m) => [el("dt", {}, m.pos), el("dd", { lang: r.to }, m.terms.join(", "))])));
+    bodyEl.replaceChildren(...kids);
+  } catch (e) {
+    bodyEl.replaceChildren(el("p", { class: "tr-err" }, e.message));
+  }
+  placeNear(trPop, trAnchor);
+}
+
+function openTranslate(text, rect) {
+  trTrigger.hidden = true;
+  trText = text; trAnchor = rect;
+  trResume = !audio.paused;
+  audio.pause(); // reading a translation and listening at once does not work
+  $("#tr-src").textContent = text.length > 120 ? text.slice(0, 117) + "…" : text;
+  trPop.hidden = false;
+  if (S.settings.translate) runTranslate();
+  else {
+    // First use: ask, because this is the one feature that sends text off the computer.
+    $("#tr-body").replaceChildren(el("div", { class: "tr-ask" },
+      el("p", {}, "Translation sends the words you choose to Google Translate. Everything else stays on this computer."),
+      el("button", { class: "btn primary", onclick: async () => {
+        try { S.settings = await api("/settings", { method: "POST", body: { translate: true } }); runTranslate(); }
+        catch (e) { toast(e.message, "error"); }
+      } }, "Turn on translation"),
+      el("button", { class: "btn ghost", onclick: closeTranslate }, "Not now")));
+    placeNear(trPop, rect);
+  }
+  $("#tr-close").focus();
+}
+
+function closeTranslate() {
+  if (trPop.hidden) return;
+  trPop.hidden = true;
+  getSelection().removeAllRanges();
+  reader.focus({ preventScroll: true });
+  if (trResume) audio.play().catch(() => {});
+  trResume = false;
+}
+
+function translateSelectionOrLine() {
+  const sel = readerSelection();
+  if (sel) return openTranslate(sel.text, sel.rect);
+  const span = S.spans[S.now];
+  if (span) openTranslate(span.textContent, span.getBoundingClientRect());
+}
+
+reader.addEventListener("mouseup", () => setTimeout(showTrigger, 0)); // after the selection settles
+reader.addEventListener("keyup", (e) => { if (e.shiftKey) showTrigger(); });
+document.addEventListener("selectionchange", () => { if (!getSelection().toString()) trTrigger.hidden = true; });
+reader.addEventListener("scroll", () => {
+  if (!trTrigger.hidden) showTrigger(); // keep the button on the selection as the text moves
+  if (!trPop.hidden && !programmaticScroll) closeTranslate();
+}, { passive: true });
+trTrigger.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection when clicking it
+trTrigger.addEventListener("click", translateSelectionOrLine);
+$("#tr-close").addEventListener("click", closeTranslate);
 for (const ev of ["wheel", "touchmove"]) reader.addEventListener(ev, stopFollowing, { passive: true });
 // Keyboard scrolling of the text counts as reading ahead too. (A plain scroll listener would also
 // fire for layout changes such as a window resize, which must not turn following off.)
@@ -695,8 +807,19 @@ $("#path-form").addEventListener("submit", async (e) => {
 $("#open-settings").addEventListener("click", () => {
   const sel = $("#lang");
   sel.replaceChildren(...Object.entries(S.langs || {}).map(([k, v]) => el("option", { value: k, selected: k === S.settings.lang }, v)));
+  const targets = Object.entries(S.langs || {}).filter(([k]) => k);
+  for (const [id, key] of [["#translate-to", "translate_to"], ["#translate-fallback", "translate_fallback"]]) {
+    $(id).replaceChildren(...targets.map(([k, v]) => el("option", { value: k, selected: k === S.settings[key] }, v)));
+  }
+  $("#translate-on").checked = !!S.settings.translate;
   $("#settings").showModal();
 });
+// Shortcuts stack over Settings as a second modal, so closing them leaves Settings open.
+$("#open-keys").addEventListener("click", () => { $("#keys").showModal(); });
+const saveSetting = (body) => api("/settings", { method: "POST", body }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error"));
+$("#translate-on").addEventListener("change", (e) => saveSetting({ translate: e.target.checked }));
+$("#translate-to").addEventListener("change", (e) => saveSetting({ translate_to: e.target.value }));
+$("#translate-fallback").addEventListener("change", (e) => saveSetting({ translate_fallback: e.target.value }));
 $("#lang").addEventListener("change", (e) => api("/settings", { method: "POST", body: { lang: e.target.value } }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error")));
 $("#text-size").addEventListener("input", (e) => setTextSize(+e.target.value));
 // A click on the backdrop closes a dialog. The backdrop click targets the dialog itself, and so does
@@ -710,6 +833,7 @@ for (const d of document.querySelectorAll("dialog")) d.addEventListener("click",
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
   if (e.ctrlKey || e.altKey || e.metaKey) return; // leave browser and system shortcuts alone
+  if (e.key === "?" && !e.target.matches("input[type=text], select, textarea")) { e.preventDefault(); $("#keys").showModal(); return; }
   const typing = e.target.matches("input[type=text], select, textarea");
   if (typing) { if (e.key === "Escape") $("#path-form").hidden = true; return; }
   if ($("#player").hidden) return;
@@ -725,7 +849,9 @@ document.addEventListener("keydown", (e) => {
     case "ArrowUp": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) + 0.05); break;
     case "ArrowDown": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) - 0.05); break;
     case "m": case "M": toggleMute(); break;
+    case "t": case "T": translateSelectionOrLine(); break;
     case "Escape":
+      if (!trPop.hidden) { closeTranslate(); break; }
       if (matchMedia("(max-width: 860px)").matches && chaptersOpen()) { setChaptersOpen(false); $("#toggle-chapters").focus(); }
       else backToLibrary();
       break;

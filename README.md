@@ -48,6 +48,8 @@ Readalong remembers where you stopped in every book.
 | `-` `+` | Smaller or larger text |
 | `↑` `↓` | Volume up or down |
 | `M` | Mute or unmute |
+| `T` | Translate the selected words, or the line being read |
+| `?` | Show all keyboard shortcuts |
 | `F` | Jump back to the current line |
 | `Esc` | Back to the library |
 

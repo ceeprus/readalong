@@ -62,12 +62,18 @@ Click **Listen** (or **Resume** if you've listened before).
 
 When a chapter ends, the next one starts. Your place is saved every few seconds, so closing the app at any point is safe.
 
+**Translating a word.** Double-click a word (or drag over a phrase) and click **Translate**, or press `T`. With nothing selected, `T` translates the line being read. Playback pauses while the translation is open and carries on when you close it (`Esc` or click outside). The first time, Readalong asks before turning translation on, because it sends the words you chose to Google Translate. Nothing else leaves your computer.
+
+Press `?` at any time to see every keyboard shortcut.
+
 ## 6. Settings
 
 Click the gear icon in the library.
 
 - **Language of the audiobooks:** leave it on *Detect automatically* unless the text comes out in the wrong language. Then pick the language and make the text again (see below).
 - **Text size:** the same as the A buttons in the player.
+- **Translation:** on or off, the language to translate into, and the language to use instead when the text is already in that one. For example, *English* with *Turkish* as the fallback translates Turkish books into English and English books into Turkish.
+- **Keyboard shortcuts:** the button at the bottom lists them all.
 
 ## 7. Using the text in other players
 

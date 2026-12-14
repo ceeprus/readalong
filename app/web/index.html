@@ -27,6 +27,7 @@
     <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
     <symbol id="i-target" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
     <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke-width="1.2"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/></symbol>
+    <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14h8"/></symbol>
     <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke-width="1.2"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
   </defs>
 </svg>
@@ -84,6 +85,12 @@
     </nav>
     <div class="reader-wrap">
       <article id="reader" class="reader" tabindex="-1" aria-live="off"></article>
+      <button class="btn tr-trigger" id="tr-trigger" hidden>Translate</button>
+      <div class="tr-pop" id="tr-pop" role="dialog" aria-label="Translation" hidden>
+        <button class="btn icon ghost tr-close" id="tr-close" aria-label="Close translation" title="Close (Esc)"><svg><use href="#i-x"/></svg></button>
+        <p class="tr-src" id="tr-src"></p>
+        <div class="tr-body" id="tr-body" aria-live="polite"></div>
+      </div>
       <button class="btn follow" id="follow" hidden><svg><use href="#i-target"/></svg>Back to current line</button>
     </div>
   </div>
@@ -119,31 +126,68 @@
 </main>
 
 <!-- Settings -->
-<dialog id="settings" aria-labelledby="settings-title">
+<dialog id="settings" class="wide" aria-labelledby="settings-title">
   <form method="dialog">
     <h2 id="settings-title">Settings</h2>
-    <label class="field">
-      <span>Language of the audiobooks</span>
-      <select id="lang"></select>
-      <small>Used when making text. Pick the language if detection gets it wrong.</small>
-    </label>
-    <label class="field">
-      <span>Text size <output id="size-out"></output></span>
-      <input id="text-size" type="range" min="14" max="36" step="1">
-    </label>
-    <div class="keys">
-      <h3>Keyboard</h3>
-      <dl>
-        <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
-        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 5 seconds</dd>
-        <dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next chapter</dd>
-        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster</dd>
-        <dt><kbd>-</kbd> <kbd>+</kbd></dt><dd>Smaller or larger text</dd>
-        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Volume up or down</dd>
-        <dt><kbd>M</kbd></dt><dd>Mute or unmute</dd>
-        <dt><kbd>F</kbd></dt><dd>Jump to the current line</dd>
-        <dt><kbd>Esc</kbd></dt><dd>Back to the library</dd>
-      </dl>
+    <div class="settings-grid">
+      <section>
+        <h3>Reading</h3>
+        <label class="field">
+          <span>Language of the audiobooks</span>
+          <select id="lang"></select>
+          <small>Used when making text. Pick the language if detection gets it wrong.</small>
+        </label>
+        <label class="field">
+          <span>Text size <output id="size-out"></output></span>
+          <input id="text-size" type="range" min="14" max="36" step="1">
+        </label>
+      </section>
+      <section>
+        <h3>Translation</h3>
+        <label class="check"><input type="checkbox" id="translate-on"> Translate selected words with Google Translate</label>
+        <small class="note">Off by default. When on, only the words you choose to translate are sent to Google.</small>
+        <label class="sub-field"><span>Translate into</span><select id="translate-to"></select></label>
+        <label class="sub-field"><span>If the text is already in that language, use</span><select id="translate-fallback"></select></label>
+      </section>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn ghost keys-btn" type="button" id="open-keys"><svg><use href="#i-keys"/></svg>Keyboard shortcuts</button>
+      <button class="btn primary" value="close">Done</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Keyboard shortcuts -->
+<dialog id="keys" class="wide" aria-labelledby="keys-title">
+  <form method="dialog">
+    <h2 id="keys-title">Keyboard shortcuts</h2>
+    <div class="keys-grid">
+      <section>
+        <h3>Playback</h3>
+        <dl>
+          <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+          <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 5 seconds</dd>
+          <dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next chapter</dd>
+          <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Slower or faster</dd>
+          <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Volume up or down</dd>
+          <dt><kbd>M</kbd></dt><dd>Mute or unmute</dd>
+        </dl>
+      </section>
+      <section>
+        <h3>Reading</h3>
+        <dl>
+          <dt><kbd>F</kbd></dt><dd>Jump to the current line</dd>
+          <dt><kbd>-</kbd> <kbd>+</kbd></dt><dd>Smaller or larger text</dd>
+          <dt><kbd>T</kbd></dt><dd>Translate the selection, or the line being read</dd>
+          <dt>Double-click</dt><dd>Select a word to translate</dd>
+          <dt>Click a line</dt><dd>Jump there</dd>
+        </dl>
+        <h3>Anywhere</h3>
+        <dl>
+          <dt><kbd>?</kbd></dt><dd>Show this list</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Close a popup, or go back to the library</dd>
+        </dl>
+      </section>
     </div>
     <div class="dialog-actions"><button class="btn primary" value="close">Done</button></div>
   </form>

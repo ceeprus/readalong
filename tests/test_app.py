@@ -298,6 +298,30 @@ class Hardening(Api):
         self.assertEqual((s["volume"], s["muted"]), (0.0, True))
         self.call("/api/settings", {"volume": 1.0, "muted": False})
 
+    def test_translate_is_off_until_turned_on(self):
+        self.assertEqual(self.call("/api/translate", {"text": "hello"})[0], 403)
+        s = self.call("/api/settings", {"translate_to": "xx", "translate_fallback": "tr"})[1]
+        self.assertEqual((s["translate_to"], s["translate_fallback"]), ("en", "tr"))  # unknown language ignored
+
+    def test_translate_falls_back_when_already_in_target(self):
+        calls = []
+
+        def fake(text, target):
+            calls.append(target)
+            return ("merhaba" if target == "tr" else text), "en", []
+        real = server.google_translate
+        server.google_translate = fake
+        server._translations.clear()
+        try:
+            self.call("/api/settings", {"translate": True, "translate_to": "en", "translate_fallback": "tr"})
+            r = self.call("/api/translate", {"text": "  hello   there "})[1]
+            self.assertEqual((r["translation"], r["from"], r["to"], r["text"]), ("merhaba", "en", "tr", "hello there"))
+            self.assertEqual(calls, ["en", "tr"])
+            self.assertEqual(self.call("/api/translate", {"text": " "})[0], 400)
+        finally:
+            server.google_translate = real
+            self.call("/api/settings", {"translate": False})
+
     def test_foreign_host_is_refused(self):
         code, _, _ = self.call("/", token=False, headers={"Host": "attacker.example"})
         self.assertEqual(code, 403)
