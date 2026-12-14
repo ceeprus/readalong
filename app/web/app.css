@@ -222,8 +222,11 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 }
 .cue.past { color: var(--text-2); }
 /* Like a native app: controls are not selectable, the reading text and form fields are. */
-body { user-select: none; }
-.reader p, input, textarea, .tr-text, .tr-body dd { user-select: text; } /* the chapter heading and the popup frame are not text to select */
+/* Nothing is selectable by default: buttons, labels, menus and dialogs (which open in the browser's top layer
+   and would not inherit a rule on body) behave like a native app. Only these can be selected: */
+*, *::before, *::after { user-select: none; }
+.reader p, .reader p *, input, textarea, .tr-text, .tr-text *, .tr-body dd { user-select: text; }
+.reader p.tr-para, .reader p.tr-para * { user-select: none; } /* chapter translation sits apart from the book text */
 ::highlight(mark) { background-color: var(--mark); }
 ::highlight(mark-note) { background-color: var(--mark-note); text-decoration: underline dotted var(--text-3); text-underline-offset: 4px; }
 .reader ::selection { background: var(--select); color: var(--now-ink); } /* warm, matching the palette, not the default blue */
