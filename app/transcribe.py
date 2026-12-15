@@ -1,4 +1,4 @@
-"""Speech-to-subtitle engine shared by the app and the command line tool."""
+"""Speech-to-subtitle engine."""
 import os
 import re
 import sys

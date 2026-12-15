@@ -104,7 +104,7 @@ def read_state(path):
     base.update({k: data[k] for k in base if k in data})
     base["settings"] = {**_default_state()["settings"], **base["settings"]}
     if "progress" not in data:
-        # Until 1.2 "listened" was guessed from the current place. Keep what was shown then, chapter by chapter.
+        # "Listened" used to be guessed from the current place. Keep what was shown then, chapter by chapter.
         for bid, pos in base["positions"].items():
             marks = base["read"].setdefault(bid, {})
             for i in range(pos["chapter"]):
