@@ -186,6 +186,10 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
     path = Path(audio)
     report = on_progress or (lambda f: None)
     stop = should_stop or (lambda: False)
+    out = Path(out) if out else path.with_suffix(".srt")
+    tmp = out.with_name(out.name + ".part")
+    tmp.touch()  # a read-only folder fails here, before minutes of work
+    tmp.unlink()
     samples = decode_audio(str(path), sampling_rate=SR)
     duration = len(samples) / SR or 1
 
@@ -213,8 +217,6 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
         if found:
             cues = replace_span(cues, found)
 
-    out = Path(out) if out else path.with_suffix(".srt")
-    tmp = out.with_name(out.name + ".part")
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             for n, (t0, t1, text) in enumerate(cues, 1):

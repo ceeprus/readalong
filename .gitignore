@@ -5,3 +5,4 @@ CHECKLIST.md
 .playwright-cli/
 anti-slop/
 DESIGN.md
+tests/

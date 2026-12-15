@@ -1,4 +1,5 @@
 """Local HTTP backend for the Readalong window. Listens on 127.0.0.1 only, with a per-run token."""
+import gc
 import hashlib
 import json
 import re
@@ -6,6 +7,7 @@ import math
 import mimetypes
 import os
 import secrets
+import shutil
 import threading
 import time
 import traceback
@@ -15,6 +17,8 @@ from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import bottle
 
+bottle.BaseRequest.MEMFILE_MAX = 64 * 1024 * 1024  # the default 100 KB refused books with a few hundred notes
+
 import transcribe as tr
 import updater
 from version import VERSION
@@ -22,7 +26,9 @@ from version import VERSION
 WEB = Path(__file__).parent / "web"
 DATA = Path(os.environ.get("APPDATA", Path.home())) / "Readalong"
 STATE_FILE = DATA / "state.json"
+BACKUP_FILE = DATA / "state.backup.json"  # the last file that opened fine, renewed at every start
 LOG_FILE = DATA / "log.txt"
+COVERS = DATA / "covers"  # pictures the user chose: <book id>.jpg
 TOKEN = secrets.token_urlsafe(24)
 MIME = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac",
         ".flac": "audio/flac", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav"}
@@ -57,6 +63,13 @@ window = None  # set by main.py when running inside the desktop window
 problems = 0  # problems logged since start; Settings shows it
 
 
+try:
+    if LOG_FILE.stat().st_size > 1_000_000:
+        LOG_FILE.replace(LOG_FILE.with_name("log.old.txt"))
+except OSError:
+    pass  # no log yet
+
+
 def log(msg, problem=True):
     global problems
     if problem:
@@ -72,8 +85,8 @@ def log(msg, problem=True):
 # ---------- saved state ----------
 
 def _default_state():
-    return {"books": [], "positions": {}, "highlights": {}, "read": {}, "durations": {}, "bookmarks": {}, "stats": {}, "saved": 0,
-            "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False,
+    return {"books": [], "positions": {}, "highlights": {}, "read": {}, "progress": {}, "durations": {}, "bookmarks": {}, "stats": {}, "saved": 0,
+            "settings": {"lang": "", "text_size": 20, "speed": 1.0, "volume": 1.0, "muted": False, "boost": False,
                          "translate": False, "translate_to": "en", "translate_fallback": "tr",
                          "theme": "warm", "auto_translate": False, "autoplay": True, "focus": True,
                          "font": "serif", "covers": True, "line_height": 1.7, "para_space": 1.15, "width": 34,
@@ -82,24 +95,52 @@ def _default_state():
             "last_update_check": 0}
 
 
+def read_state(path):
+    """The saved state with defaults filled in; ValueError when the file is damaged."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    base = _default_state()
+    if not isinstance(data, dict) or any(k in data and not isinstance(data[k], type(base[k])) for k in ("books", "positions", "highlights", "settings")):
+        raise ValueError("not a Readalong library")
+    base.update({k: data[k] for k in base if k in data})
+    base["settings"] = {**_default_state()["settings"], **base["settings"]}
+    if "progress" not in data:
+        # Until 1.2 "listened" was guessed from the current place. Keep what was shown then, chapter by chapter.
+        for bid, pos in base["positions"].items():
+            marks = base["read"].setdefault(bid, {})
+            for i in range(pos["chapter"]):
+                marks.setdefault(str(i), True)
+            base["read"][bid] = {i: True for i, on in marks.items() if on}
+            base["progress"][bid] = {str(pos["chapter"]): pos["time"]}
+    return base
+
+
 def load_state():
-    try:
-        data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or not isinstance(data.get("settings", {}), dict):
-            return _default_state()
-        base = _default_state()
-        base.update({k: data[k] for k in base if k in data})
-        base["settings"] = {**_default_state()["settings"], **data.get("settings", {})}
-        return base
-    except (OSError, ValueError):
+    if not STATE_FILE.exists() and not BACKUP_FILE.exists():
         return _default_state()
+    try:
+        good = read_state(STATE_FILE)
+        shutil.copyfile(STATE_FILE, BACKUP_FILE)
+        return good
+    except Exception as e:  # unreadable, cut off, or with parts of the wrong kind
+        # Never start empty over a library that only failed to open: keep the file, use the backup.
+        log(f"library file could not be read: {e!r}")
+        try:
+            if STATE_FILE.exists():
+                shutil.copyfile(STATE_FILE, DATA / time.strftime("state.damaged-%Y%m%d-%H%M%S.json"))
+            return read_state(BACKUP_FILE)
+        except Exception as e2:
+            log(f"library backup could not be read: {e2!r}")
+            return _default_state()
 
 
 def save_state():
     DATA.mkdir(parents=True, exist_ok=True)
     tmp = STATE_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
-    tmp.replace(STATE_FILE)  # atomic, so a crash never leaves a broken state file
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=1)
+        fh.flush()
+        os.fsync(fh.fileno())  # on disk before the swap, so a power cut can't leave an empty file
+    tmp.replace(STATE_FILE)
 
 
 state = load_state()
@@ -193,9 +234,14 @@ def probe(f):
                 info["cover"] = hashlib.sha1(pic[0]).hexdigest()[:16]
     except Exception:
         pass
+    global probed
     with lock:
         state["durations"][key] = info
+        probed = True
     return info
+
+
+probed = False  # a length was read that is not saved yet
 
 
 def cover_bytes(container):
@@ -214,6 +260,13 @@ def clean_tag(tag):
     return re.sub(r"^\s*\d+\s*[-.:_)]\s*", "", tag).strip()
 
 
+def own_cover(bid):
+    try:
+        return (COVERS / f"{bid}.jpg").stat().st_mtime_ns // 1_000_000
+    except OSError:
+        return 0
+
+
 def book_info(book):
     folder = Path(book["path"])
     files = chapters(book)
@@ -229,10 +282,12 @@ def book_info(book):
             "chapters": chs, "with_text": sum(c["has_text"] for c in chs),
             "position": state["positions"].get(book["id"]),
             "size": sum(c["size"] for c in chs), "dur": sum(c["dur"] for c in chs),
-            "read": state["read"].get(book["id"], {}), "highlights": state["highlights"].get(book["id"], []),
+            "read": state["read"].get(book["id"], {}), "progress": state["progress"].get(book["id"], {}), "highlights": state["highlights"].get(book["id"], []),
             "bookmarks": state["bookmarks"].get(book["id"], []),
             # one picture for the whole book, or a picture per chapter when they differ
-            "cover": next((c["i"] for c in chs if c["cover"]), None), "chapter_covers": len(covers) > 1}
+            "cover": next((c["i"] for c in chs if c["cover"]), None), "chapter_covers": len(covers) > 1,
+            # the user's own picture wins over both; the number changes with the file, so the page never shows an old one
+            "own_cover": own_cover(book["id"])}
 
 
 # ---------- transcription jobs ----------
@@ -284,6 +339,8 @@ class Jobs:
                 if not self.queue:
                     if self.status.get("state") != "error":
                         self.status = {"state": "idle"}
+                    self.model = None  # gives about 2 GB of graphics memory back to games and other apps
+                    gc.collect()
                     self.thread = None  # decided under the lock, so enqueue never misses a wakeup
                     return
                 bid = self.queue.pop(0)
@@ -367,6 +424,8 @@ def friendly_error(e):
         return "The graphics card ran out of memory. Close games or other GPU apps and try again."
     if "cublas" in text.lower() or "cudnn" in text.lower():
         return "The GPU libraries didn't load. Run install.bat -Repair from a command prompt in the Readalong folder."
+    if isinstance(e, PermissionError):
+        return "Readalong can't save text in the book's folder. Check that the folder isn't read-only, or copy the book somewhere else."
     if isinstance(e, OSError) and ("connection" in text.lower() or "resolve" in text.lower()):
         return "Couldn't download the speech model. Check the internet connection and try again."
     return f"Transcription stopped: {text[:200]}"
@@ -391,6 +450,7 @@ def check_token():
 
 @app.error(404)
 @app.error(403)
+@app.error(413)
 @app.error(400)
 @app.error(500)
 @app.error(502)
@@ -400,14 +460,14 @@ def json_error(err):
 
 
 def body():
-    return bottle.request.json or {}
+    data = bottle.request.json
+    return data if isinstance(data, dict) else {}
 
 
 @app.get("/")
 def index():
-    html = (WEB / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
     bottle.response.set_header("Cache-Control", "no-store")
-    return html
+    return (WEB / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", TOKEN)
 
 
 @app.get("/web/<name:path>")
@@ -422,16 +482,15 @@ def library():
     with lock:
         listed, settings_now, version = list(state["books"]), dict(state["settings"]), lib_version
     books = [book_info(b) for b in listed]
+    global probed
     with lock:
-        if any(k not in DURATIONS_SAVED for k in state["durations"]):
-            DURATIONS_SAVED.update(state["durations"])
+        stats, saved = dict(state["stats"]), state["saved"]
+        if probed:
+            probed = False
             save_state()  # keep the probed lengths, so the next start is instant
     return {"books": books, "settings": settings_now, "langs": LANGS, "translate_langs": TRANSLATE_LANGS,
             "themes": THEMES, "version": version, "in_app": window is not None, "problems": problems,
-            "stats": dict(state["stats"]), "saved": state.get("saved", 0)}
-
-
-DURATIONS_SAVED = set()
+            "stats": stats, "saved": saved}
 
 
 @app.post("/api/books")
@@ -447,8 +506,10 @@ def delete_book(bid):
         state["positions"].pop(bid, None)
         state["highlights"].pop(bid, None)
         state["read"].pop(bid, None)
+        state["progress"].pop(bid, None)
         state["bookmarks"].pop(bid, None)
         save_state()
+        (COVERS / f"{bid}.jpg").unlink(missing_ok=True)
         bump()
     return {"ok": True}
 
@@ -456,7 +517,8 @@ def delete_book(bid):
 @app.get("/api/books/<bid>")
 def get_book(bid):
     with lock:
-        return book_info(find_book(bid))
+        book = find_book(bid)
+    return book_info(book)  # reads files, so not under the lock
 
 
 def chapter_file(bid, i):
@@ -498,10 +560,10 @@ def position(bid):
         bottle.abort(400, "Bad position")
     with lock:
         find_book(bid)
-        state["positions"][bid] = {"chapter": chapter, "time": at,
-                                   "at": time.time()}
+        state["positions"][bid] = {"chapter": chapter, "time": at, "at": time.time()}
+        state["progress"].setdefault(bid, {})[str(chapter)] = at
         save_state()
-    return {"ok": True}
+        return state["positions"][bid]
 
 
 def _point(v):
@@ -510,43 +572,54 @@ def _point(v):
     return v
 
 
-@app.post("/api/books/<bid>/highlights")
-def save_highlights(bid):
-    items = body().get("highlights")
-    if not isinstance(items, list) or len(items) > 5000:
-        bottle.abort(400, "Bad highlights")
-    clean = []
-    for h in items:
-        if not isinstance(h, dict) or not isinstance(h.get("ch"), int):
-            bottle.abort(400, "Bad highlight")
-        clean.append({"id": str(h.get("id", ""))[:40], "ch": h["ch"], "a": _point(h.get("a")), "b": _point(h.get("b")),
-                      "text": str(h.get("text", ""))[:2000], "note": str(h.get("note", ""))[:5000],
-                      "s": round(float(h["s"]), 2) if isinstance(h.get("s"), (int, float)) and math.isfinite(h["s"]) else None,
-                      "at": float(h.get("at", 0)) if isinstance(h.get("at"), (int, float)) else time.time()})
+def clean_highlight(h):
+    if not isinstance(h, dict) or not isinstance(h.get("ch"), int):
+        bottle.abort(400, "Bad highlight")
+    return {"id": str(h.get("id", ""))[:40], "ch": h["ch"], "a": _point(h.get("a")), "b": _point(h.get("b")),
+            "text": str(h.get("text", ""))[:2000], "note": str(h.get("note", ""))[:5000],
+            "s": round(float(h["s"]), 2) if isinstance(h.get("s"), (int, float)) and math.isfinite(h["s"]) else None,
+            "at": float(h.get("at", 0)) if isinstance(h.get("at"), (int, float)) else time.time()}
+
+
+def clean_bookmark(b):
+    t = b.get("t") if isinstance(b, dict) else None
+    if not isinstance(b, dict) or not isinstance(b.get("ch"), int) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:
+        bottle.abort(400, "Bad bookmark")
+    return {"id": str(b.get("id", ""))[:40], "ch": b["ch"], "t": round(float(t), 2),
+            "text": str(b.get("text", ""))[:300], "note": str(b.get("note", ""))[:5000], "at": float(b["at"]) if isinstance(b.get("at"), (int, float)) else time.time()}
+
+
+def change_items(bid, kind, clean):
+    """{"set": [item, ...], "remove": [id, ...]}. Only the changes travel, so two
+    quick edits can't overwrite each other."""
+    data = body()
+    items, gone = data.get("set", []), data.get("remove", [])
+    if not isinstance(items, list) or not isinstance(gone, list):
+        bottle.abort(400, "Bad change")
+    items = [clean(i) for i in items]
+    if not all(i["id"] for i in items):
+        bottle.abort(400, "Missing id")
     with lock:
         find_book(bid)
-        state["highlights"][bid] = clean
+        now = {i["id"]: i for i in state[kind].get(bid, [])}
+        for i in gone:
+            now.pop(str(i), None)
+        now.update({i["id"]: i for i in items})
+        if len(now) > 5000:
+            bottle.abort(400, "This book already has 5000 of these.")
+        state[kind][bid] = list(now.values())
         save_state()
-    return {"highlights": clean}
+        return {kind: state[kind][bid]}
+
+
+@app.post("/api/books/<bid>/highlights")
+def save_highlights(bid):
+    return change_items(bid, "highlights", clean_highlight)
 
 
 @app.post("/api/books/<bid>/bookmarks")
 def save_bookmarks(bid):
-    items = body().get("bookmarks")
-    if not isinstance(items, list) or len(items) > 5000:
-        bottle.abort(400, "Bad bookmarks")
-    clean = []
-    for b in items:
-        t = b.get("t") if isinstance(b, dict) else None
-        if not isinstance(b, dict) or not isinstance(b.get("ch"), int) or not isinstance(t, (int, float)) or not math.isfinite(t) or t < 0:
-            bottle.abort(400, "Bad bookmark")
-        clean.append({"id": str(b.get("id", ""))[:40], "ch": b["ch"], "t": round(float(t), 2),
-                      "text": str(b.get("text", ""))[:300], "at": float(b["at"]) if isinstance(b.get("at"), (int, float)) else time.time()})
-    with lock:
-        find_book(bid)
-        state["bookmarks"][bid] = clean
-        save_state()
-    return {"bookmarks": clean}
+    return change_items(bid, "bookmarks", clean_bookmark)
 
 
 @app.get("/api/books/<bid>/cover/<i:int>")
@@ -565,25 +638,62 @@ def cover(bid, i):
     return pic[0]
 
 
+@app.get("/api/books/<bid>/cover")
+def get_own_cover(bid):
+    find_book(bid)
+    resp = bottle.static_file(f"{bid}.jpg", root=str(COVERS), mimetype="image/jpeg")
+    resp.set_header("Cache-Control", "max-age=86400")
+    return resp
+
+
+@app.post("/api/books/<bid>/cover")
+def set_own_cover(bid):
+    """The page sends a JPEG it already scaled down, whatever format the user picked."""
+    if not 0 < bottle.request.content_length <= 5_000_000:
+        bottle.abort(400, "That picture is too big.")
+    data = bottle.request.body.read()
+    if not data.startswith(b"\xff\xd8\xff"):
+        bottle.abort(400, "That file isn't a picture Readalong can use.")
+    with lock:
+        find_book(bid)
+        COVERS.mkdir(parents=True, exist_ok=True)
+        tmp = COVERS / f"{bid}.tmp"
+        tmp.write_bytes(data)
+        tmp.replace(COVERS / f"{bid}.jpg")
+        bump()
+    return {"own_cover": own_cover(bid)}
+
+
+@app.delete("/api/books/<bid>/cover")
+def remove_own_cover(bid):
+    with lock:
+        find_book(bid)
+        (COVERS / f"{bid}.jpg").unlink(missing_ok=True)
+        bump()
+    return {"own_cover": 0}
+
+
 @app.get("/api/books/<bid>/search")
 def search(bid):
-    """Lines containing the query, across every chapter's text."""
+    """Lines containing the query, across every chapter's text, and how often it occurs in the book."""
     q = " ".join(bottle.request.query.get("q", "").split()).lower()
     if len(q) < 2:
         return {"results": []}
     with lock:
         files = chapters(find_book(bid))
     srt = tr.srt_paths(files)
-    out = []
+    out, total, found_in = [], 0, set()
     for i, f in enumerate(files):
         if not srt[f].exists():
             continue
         for s, _e, t in tr.parse_srt(srt[f].read_text(encoding="utf-8", errors="replace")):
-            if q in t.lower():
-                out.append({"ch": i, "s": round(s, 2), "t": t})
-                if len(out) >= 300:
-                    return {"results": out, "more": True}
-    return {"results": out}
+            n = t.lower().count(q)
+            if n:
+                total += n
+                found_in.add(i)
+                if len(out) < 300:  # enough to scroll through; the count still covers the whole book
+                    out.append({"ch": i, "s": round(s, 2), "t": t})
+    return {"results": out, "total": total, "chapters": len(found_in)}
 
 
 # ---------- pauses (for skipping silence) ----------
@@ -596,12 +706,11 @@ def pauses_for(f):
     st = f.stat()
     key = hashlib.sha1(f"{f}|{st.st_size}|{int(st.st_mtime)}".encode()).hexdigest()[:20]
     cache = PAUSES_DIR / f"{key}.json"
-    if cache.exists():
+    with _pause_lock:  # one at a time: decoding a long chapter is heavy, and the next caller finds it cached
         try:
             return json.loads(cache.read_text(encoding="utf-8"))
-        except ValueError:
-            pass
-    with _pause_lock:  # one at a time: decoding a long chapter is heavy
+        except (OSError, ValueError):
+            pass  # not made yet
         from faster_whisper.audio import decode_audio
         from faster_whisper.vad import VadOptions, get_speech_timestamps
         audio = decode_audio(str(f), sampling_rate=16000)
@@ -609,8 +718,8 @@ def pauses_for(f):
         gaps = [[round(a["end"] / 16000, 3), round(b["start"] / 16000, 3)] for a, b in zip(speech, speech[1:])]
         if speech and speech[0]["start"] > 4800:  # silence before the first word
             gaps.insert(0, [0.0, round(speech[0]["start"] / 16000, 3)])
-    PAUSES_DIR.mkdir(parents=True, exist_ok=True)
-    cache.write_text(json.dumps(gaps), encoding="utf-8")
+        PAUSES_DIR.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(gaps), encoding="utf-8")
     return gaps
 
 
@@ -638,7 +747,7 @@ def add_stats():
 
 @app.post("/api/books/<bid>/read")
 def mark_read(bid):
-    """{"chapters": [i, ...], "read": true|false|null}; null clears the mark (back to automatic)."""
+    """{"chapters": [i, ...], "read": true|false}. Not listened also forgets how far you got in those chapters."""
     data = body()
     chs, val = data.get("chapters"), data.get("read")
     if not isinstance(chs, list) or not all(isinstance(i, int) and 0 <= i < 100_000 for i in chs) or val not in (True, False, None):
@@ -647,12 +756,13 @@ def mark_read(bid):
         find_book(bid)
         marks = state["read"].setdefault(bid, {})
         for i in chs:
-            if val is None:
-                marks.pop(str(i), None)
+            if val:
+                marks[str(i)] = True
             else:
-                marks[str(i)] = val
+                marks.pop(str(i), None)
+                state["progress"].get(bid, {}).pop(str(i), None)
         save_state()
-        return {"read": marks}
+        return {"read": marks, "progress": state["progress"].get(bid, {})}
 
 
 @app.post("/api/log")
@@ -697,46 +807,35 @@ def job_status():
     return {**jobs.snapshot(), "version": lib_version, "update": dict(update)}
 
 
+def clean_settings(data):
+    """Only the known settings with usable values."""
+    out = {}
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    choices = {"lang": LANGS, "translate_to": TRANSLATE_LANGS, "translate_fallback": TRANSLATE_LANGS, "theme": THEMES,
+               "pauses": ("normal", "speed", "skip"), "tr_mode": ("below", "replace"), "font": ("serif", "sans")}
+    for key, allowed in choices.items():
+        if isinstance(data.get(key), str) and data[key] in allowed:
+            out[key] = data[key]
+    for key in ("translate", "auto_translate", "autoplay", "focus", "covers", "justify", "hyphens", "auto_update", "muted", "boost"):
+        if isinstance(data.get(key), bool):
+            out[key] = data[key]
+    for key, lo, hi in (("line_height", 1.2, 2.4), ("para_space", 0.4, 2.5), ("width", 24, 60), ("pause_speed", 1.25, 5.0), ("speed", 0.5, 3.0)):
+        if number(data.get(key)):
+            out[key] = round(max(lo, min(hi, float(data[key]))), 2)
+    if number(data.get("volume")):
+        out["volume"] = max(0.0, min(3.0, float(data["volume"])))  # over 1 only counts while boost is on
+    if number(data.get("text_size")):
+        out["text_size"] = int(max(14, min(36, data["text_size"])))
+    return out
+
+
 @app.post("/api/settings")
 def settings():
-    data = body()
+    new = clean_settings(body())
     with lock:
-        s = state["settings"]
-        if data.get("lang") in LANGS:
-            s["lang"] = data["lang"]
-        if isinstance(data.get("text_size"), (int, float)):
-            s["text_size"] = max(14, min(36, int(data["text_size"])))
-        if isinstance(data.get("translate"), bool):
-            s["translate"] = data["translate"]
-        for key in ("translate_to", "translate_fallback"):
-            if data.get(key) in TRANSLATE_LANGS:
-                s[key] = data[key]
-        if data.get("theme") in THEMES:
-            s["theme"] = data["theme"]
-        if data.get("pauses") in ("normal", "speed", "skip"):
-            s["pauses"] = data["pauses"]
-        v = data.get("pause_speed")
-        if isinstance(v, (int, float)) and math.isfinite(v):
-            s["pause_speed"] = round(max(1.25, min(5.0, float(v))), 2)
-        if data.get("tr_mode") in ("below", "replace"):
-            s["tr_mode"] = data["tr_mode"]
-        if data.get("font") in ("serif", "sans"):
-            s["font"] = data["font"]
-        for key in ("auto_translate", "autoplay", "focus", "covers", "justify", "hyphens", "auto_update"):
-            if isinstance(data.get(key), bool):
-                s[key] = data[key]
-        for key, lo, hi in (("line_height", 1.2, 2.4), ("para_space", 0.4, 2.5), ("width", 24, 60)):
-            v = data.get(key)
-            if isinstance(v, (int, float)) and math.isfinite(v):
-                s[key] = round(max(lo, min(hi, float(v))), 2)
-        if isinstance(data.get("volume"), (int, float)) and math.isfinite(data["volume"]):
-            s["volume"] = max(0.0, min(1.0, float(data["volume"])))
-        if isinstance(data.get("muted"), bool):
-            s["muted"] = data["muted"]
-        if isinstance(data.get("speed"), (int, float)):
-            s["speed"] = max(0.5, min(3.0, float(data["speed"])))
+        state["settings"].update(new)
         save_state()
-        return s
+        return dict(state["settings"])
 
 
 TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&dt=t&dt=bd&dj=1&tl="
@@ -823,7 +922,7 @@ def translate_batch():
 
 
 # ---------- updates ----------
-update = {"state": "idle", "current": VERSION}  # idle / checking / current / available / installing / ready / error
+update = {"state": "idle", "current": VERSION}  # idle / checking / current / available / waiting / installing / ready / error
 restart_hook = None  # set by main.py: restarts the app into the new version
 
 
@@ -834,6 +933,7 @@ def check_update():
         update.update(state="available" if info["newer"] else "current", latest=info["latest"], notes=info["notes"], url=info["url"])
     except Exception as e:
         update.update(state="error", message="Couldn't check for updates. " + str(e)[:150])
+        return dict(update)  # not counted as today's check, so the next hourly try runs
     with lock:
         state["last_update_check"] = time.time()
         save_state()
@@ -841,11 +941,12 @@ def check_update():
 
 
 def install_update():
-    if update.get("state") != "available":
-        return
-    if jobs.thread is not None:  # never swap the engine under a running transcription
-        update.update(state="error", message="Making text is running. The update waits until it's done.")
-        return
+    with lock:
+        if update.get("state") != "available":
+            return  # nothing to install, or another thread is already on it
+        update.update(state="waiting")
+    while jobs.thread is not None:  # never swap the engine under a running transcription
+        time.sleep(1)
     update.update(state="installing")
     try:
         how = updater.apply(update["latest"], update["url"], DATA / "update-backup" / VERSION)
@@ -856,8 +957,17 @@ def install_update():
         update.update(state="error", message="The update didn't install: " + str(e)[:200])
 
 
+def auto_update_loop():
+    time.sleep(15)  # after start-up, so it never slows the window down
+    while True:
+        auto_update()
+        time.sleep(3600)
+
+
 def auto_update():
-    """At start, once a day: check, and install when that setting is on."""
+    """Once a day: check, and install when that setting is on. Called every hour."""
+    if update.get("state") in ("waiting", "installing", "ready"):
+        return
     with lock:
         due = state["settings"].get("auto_update", True) and time.time() - state.get("last_update_check", 0) > 20 * 3600
     if due and check_update().get("state") == "available":
@@ -876,10 +986,12 @@ def post_update_check():
 
 @app.post("/api/update/install")
 def post_update_install():
-    if update.get("state") != "available":
+    if update.get("state") not in ("available", "waiting", "installing", "ready"):
         check_update()
-    threading.Thread(target=install_update, daemon=True).start()
-    return dict(update, state="installing" if update.get("state") == "available" else update.get("state"))
+    if update.get("state") == "available":
+        threading.Thread(target=install_update, daemon=True).start()
+        return dict(update, state="waiting" if jobs.thread is not None else "installing")
+    return dict(update)
 
 
 @app.post("/api/restart")
@@ -888,6 +1000,19 @@ def post_restart():
         bottle.abort(400, "Close Readalong and open it again to finish the update.")
     threading.Timer(0.3, restart_hook).start()  # answer the page first
     return {"ok": True}
+
+
+@app.post("/api/playing")
+def playing():
+    """Sound just started: name it in the Windows volume mixer."""
+    if window is None:
+        return {"labelled": 0}
+    import audiosession
+    try:
+        return {"labelled": audiosession.label("Readalong", str(WEB / "icon.ico"))}
+    except OSError as e:  # only the name in the mixer is missing
+        log("volume mixer name: " + repr(e), problem=False)
+        return {"labelled": 0}
 
 
 @app.post("/api/search")

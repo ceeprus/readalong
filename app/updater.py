@@ -76,12 +76,25 @@ def apply(version, url, backup_dir):
     else:
         how = install_zip(version, url, Path(backup_dir))
     if requirements_hash() != before:
-        update_packages()
+        try:
+            update_packages()
+        except Exception:
+            if not is_git():
+                restore(Path(backup_dir))  # new code must not start on old packages
+            raise
         how += ", packages updated"
     return how
 
 
+def restore(backup_dir):
+    """Put the replaced files back after an update that failed half way."""
+    for f in backup_dir.rglob("*"):
+        if f.is_file():
+            shutil.copy2(f, ROOT / f.relative_to(backup_dir))
+
+
 def install_zip(version, url, backup_dir):
+    shutil.rmtree(backup_dir, ignore_errors=True)  # left over from an earlier try
     with tempfile.TemporaryDirectory() as tmp:
         zpath = Path(tmp) / "release.zip"
         req = urllib.request.Request(url, headers={"User-Agent": "Readalong-updater"})
@@ -95,23 +108,27 @@ def install_zip(version, url, backup_dir):
             if f'"{version}"' not in ver:
                 raise UpdateError("The download doesn't look like the right release. Nothing was changed.")
             written = 0
-            for rel, member in files.items():
-                parts = Path(rel).parts
-                if not parts or parts[0] in NEVER or ".." in parts:
-                    continue
-                dest = ROOT / rel
-                data = z.read(member)
-                if dest.exists():
-                    if dest.read_bytes() == data:
+            try:
+                for rel, member in files.items():
+                    parts = Path(rel).parts
+                    if not parts or parts[0] in NEVER or ".." in parts:
                         continue
-                    keep = backup_dir / rel  # the old file, in case something goes wrong
-                    keep.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(dest, keep)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                part = dest.with_name(dest.name + ".update")
-                part.write_bytes(data)
-                os.replace(part, dest)
-                written += 1
+                    dest = ROOT / rel
+                    data = z.read(member)
+                    if dest.exists():
+                        if dest.read_bytes() == data:
+                            continue
+                        keep = backup_dir / rel  # the old file, in case something goes wrong
+                        keep.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(dest, keep)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    part = dest.with_name(dest.name + ".update")
+                    part.write_bytes(data)
+                    os.replace(part, dest)
+                    written += 1
+            except Exception:
+                restore(backup_dir)
+                raise
     return f"{written} files"
 
 

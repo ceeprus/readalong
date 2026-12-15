@@ -22,9 +22,13 @@
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
     <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></symbol>
-    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path class="bm" d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
-    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.6 5.4 3.6 8.5s-1.1 5.9-3.6 8.5c-2.5-2.6-3.6-5.4-3.6-8.5S9.5 6.1 12 3.5z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="15" rx="2"/><circle cx="9" cy="9.5" r="1.6"/><path d="M4.5 17l5-4.5 3.5 3 2.5-2 4 3.5"/></symbol>
+    <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+    <symbol id="i-update" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4.5l8.5 15h-17zM12 10v4.5M12 17h.01"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-5M12 16V7M17 16v-8"/></symbol>
     <symbol id="i-translate" viewBox="0 0 24 24"><path d="M4 5h9M8.5 3v2M11 5c-.8 3.8-3.2 6.6-6.5 8M6.5 8.5c1.2 2.2 3 3.8 5.5 4.8"/><path d="M13 21l4-9 4 9M14.5 18h5"/></symbol>
     <symbol id="i-marker" viewBox="0 0 24 24"><path d="M14.5 4.5l5 5L10 19H5v-5z"/><path d="M12.5 6.5l5 5M4 21h16"/></symbol>
@@ -95,18 +99,18 @@
     </div>
     <div class="bar-actions">
       <button class="btn ghost tool" id="sleep" aria-label="Sleep timer" title="Sleep timer"><svg><use href="#i-moon"/></svg><span id="sleep-left"></span></button>
-      <button class="btn icon ghost" id="tr-chapter" aria-label="Translate this chapter" aria-pressed="false" title="Translate this chapter"><svg><use href="#i-globe"/></svg></button>
-      <button class="btn icon ghost" id="add-bookmark" aria-label="Bookmark this spot" title="Bookmark this spot (B)"><svg><use href="#i-bookmark"/></svg></button>
+      <button class="btn icon ghost" id="tr-chapter" aria-label="Translate this chapter" aria-pressed="false" title="Translate this chapter"><svg><use href="#i-translate"/></svg></button>
+      <button class="btn icon ghost" id="add-bookmark" aria-label="Bookmark this spot" aria-pressed="false" title="Bookmark (B)"><svg><use href="#i-bookmark"/></svg></button>
+      <button class="btn icon ghost" id="player-settings" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></button>
     </div>
   </header>
 
   <div class="stage">
     <nav id="chapters" class="chapters" aria-label="Book panel">
       <div class="tabs" role="tablist" aria-label="Panel">
-        <button role="tab" id="tab-chapters" aria-selected="true" aria-controls="pane-chapters">Chapters</button>
-        <button role="tab" id="tab-notes" aria-selected="false" aria-controls="pane-notes" tabindex="-1">Notes</button>
-        <button role="tab" id="tab-bookmarks" aria-selected="false" aria-controls="pane-bookmarks" tabindex="-1">Bookmarks</button>
-        <button role="tab" id="tab-search" aria-selected="false" aria-controls="pane-search" tabindex="-1">Search</button>
+        <button role="tab" id="tab-chapters" aria-selected="true" aria-controls="pane-chapters"><svg aria-hidden="true"><use href="#i-list"/></svg>Chapters</button>
+        <button role="tab" id="tab-notes" aria-selected="false" aria-controls="pane-notes" tabindex="-1"><svg aria-hidden="true"><use href="#i-note"/></svg>Notes</button>
+        <button role="tab" id="tab-search" aria-selected="false" aria-controls="pane-search" tabindex="-1"><svg aria-hidden="true"><use href="#i-search"/></svg>Search</button>
       </div>
       <div id="pane-chapters" role="tabpanel" aria-labelledby="tab-chapters">
         <img id="book-cover" class="book-cover" alt="" hidden>
@@ -114,12 +118,12 @@
         <ol id="chapter-list"></ol>
       </div>
       <div id="pane-notes" role="tabpanel" aria-labelledby="tab-notes" hidden><ul id="notes-list" class="side-list"></ul></div>
-      <div id="pane-bookmarks" role="tabpanel" aria-labelledby="tab-bookmarks" hidden><ul id="bookmarks-list" class="side-list"></ul></div>
       <div id="pane-search" role="tabpanel" aria-labelledby="tab-search" hidden>
         <form id="search-form" class="search-form" role="search"><label for="search-input">Search this book</label><input id="search-input" type="search" placeholder="A word or phrase" autocomplete="off" spellcheck="false"></form>
         <ul id="search-list" class="side-list"></ul>
       </div>
     </nav>
+    <div id="resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Width of the side panel" aria-valuemin="220" aria-valuemax="600" tabindex="0"></div>
     <div class="reader-wrap">
       <article id="reader" class="reader" tabindex="-1" aria-live="off"></article>
       <div class="tr-pop" id="tr-pop" role="dialog" aria-label="Translation" hidden>
@@ -138,18 +142,19 @@
       <span id="t-left" class="time">-0:00</span>
     </div>
     <div class="controls">
-      <button class="btn speed ghost" id="speed" aria-label="Playback speed" title="Speed ( [ and ] )">1×</button>
+      <button class="btn speed ghost" id="speed" aria-label="Playback speed" title="Speed ([ ])">1×</button>
       <div class="main-controls">
         <button class="btn icon ghost" id="prev" aria-label="Previous chapter" title="Previous chapter"><svg><use href="#i-prev"/></svg></button>
-        <button class="btn icon ghost" id="rew" aria-label="Back 15 seconds" title="Back 15 s (Left arrow: 5 s)"><svg><use href="#i-back"/></svg></button>
+        <button class="btn icon ghost" id="rew" aria-label="Back 15 seconds" title="Back 15 s"><svg><use href="#i-back"/></svg></button>
         <button class="btn play" id="play" aria-label="Play"><svg class="ic-play"><use href="#i-play"/></svg><svg class="ic-pause"><use href="#i-pause"/></svg></button>
-        <button class="btn icon ghost" id="fwd" aria-label="Forward 15 seconds" title="Forward 15 s (Right arrow: 5 s)"><svg><use href="#i-fwd"/></svg></button>
+        <button class="btn icon ghost" id="fwd" aria-label="Forward 15 seconds" title="Forward 15 s"><svg><use href="#i-fwd"/></svg></button>
         <button class="btn icon ghost" id="next" aria-label="Next chapter" title="Next chapter"><svg><use href="#i-next"/></svg></button>
       </div>
       <div class="right-controls">
       <div class="volume" role="group" aria-label="Volume">
         <button class="btn icon ghost" id="mute" aria-label="Mute" title="Mute (M)"><svg class="ic-vol"><use href="#i-vol"/></svg><svg class="ic-mute"><use href="#i-mute"/></svg></button>
-        <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume" title="Volume (Up and Down arrows)">
+        <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume" title="Volume (↑ ↓)">
+        <input id="volume-out" type="text" inputmode="numeric" maxlength="4" autocomplete="off" aria-label="Volume in percent" title="Type a volume">
       </div>
       <div class="size-controls" role="group" aria-label="Text size">
         <button class="btn ghost small" id="size-down" aria-label="Smaller text" title="Smaller text (-)">A</button>
@@ -163,26 +168,12 @@
 
 <div class="ctx" id="ctx" role="menu" aria-label="Menu" hidden></div>
 
-<!-- Note -->
-<dialog id="note" aria-labelledby="note-title">
-  <form method="dialog">
-    <h2 id="note-title">Note</h2>
-    <blockquote id="note-quote" class="note-quote"></blockquote>
-    <label class="note-label" for="note-text">Your note</label>
-    <textarea id="note-text" rows="5" maxlength="5000"></textarea>
-    <div class="dialog-actions">
-      <button class="btn ghost danger-text" value="delete" id="note-delete">Delete note</button>
-      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
-      <button class="btn primary" value="save">Save</button>
-    </div>
-  </form>
-</dialog>
-
 <!-- Stats -->
 <dialog id="stats" aria-labelledby="stats-title">
   <form method="dialog">
     <h2 id="stats-title">Listening</h2>
     <div class="stat-nums" id="stat-nums"></div>
+    <h3 class="stat-title">Minutes a day, last 14 days</h3>
     <div class="stat-chart" id="stat-chart" role="img"></div>
     <div id="stat-books" class="stat-books"></div>
     <p id="stat-saved" class="note-line stat-saved"></p>
@@ -194,70 +185,93 @@
 <dialog id="settings" class="wide" aria-labelledby="settings-title">
   <form method="dialog">
     <h2 id="settings-title">Settings</h2>
+    <!-- uses the reader's own classes, so it always looks exactly like the book text -->
+    <div id="preview" class="reader preview" role="group" aria-label="Preview of the reading text">
+      <p class="active"><span class="cue past">The quick brown fox reads along.</span> <span class="cue now">This is the line being read, so it is lit.</span> <span class="cue">The rest of the paragraph stays bright until the narrator gets there.</span></p>
+      <p><span class="cue">The next paragraph shows the space between paragraphs. Extraordinarily long words, such as internationalization, show what hyphenation does.</span></p>
+    </div>
     <div class="settings-grid">
-      <section>
-        <h3>Look</h3>
-        <div class="themes" role="radiogroup" aria-label="Theme">
-          <label class="theme-opt"><input type="radio" name="theme" value="warm"><span class="swatch" style="--a:#16140f;--b:#e3a84b"></span>Warm</label>
-          <label class="theme-opt"><input type="radio" name="theme" value="purple"><span class="swatch" style="--a:#1e1e1e;--b:#bb6bd9"></span>Gray and purple</label>
-          <label class="theme-opt"><input type="radio" name="theme" value="amoled"><span class="swatch" style="--a:#000;--b:#e3a84b"></span>Black (AMOLED)</label>
-          <label class="theme-opt"><input type="radio" name="theme" value="light"><span class="swatch" style="--a:#f6f4ef;--b:#985a08"></span>Light</label>
-        </div>
-        <div class="field">
-          <span>Text size <output id="size-out"></output></span>
-          <input id="text-size" type="range" min="14" max="36" step="1" aria-label="Text size">
-          <p id="size-preview" class="size-preview">The quick brown fox reads along.</p>
-        </div>
-        <div class="field" role="radiogroup" aria-label="Font">
-          <span>Font</span>
-          <div class="seg">
-            <label><input type="radio" name="font" value="serif"> Book (serif)</label>
-            <label><input type="radio" name="font" value="sans"> Clean (sans)</label>
+      <div class="set-col">
+        <section>
+          <h3><svg aria-hidden="true"><use href="#i-text"/></svg>Reading text</h3>
+          <div class="opt"><span class="opt-label">Text size <output id="size-out"></output></span><input id="text-size" type="range" min="14" max="36" step="1" aria-label="Text size"></div>
+          <div class="opt"><span class="opt-label">Line spacing <output id="lh-out"></output></span><input id="line-height" type="range" min="1.2" max="2.4" step="0.1" aria-label="Line spacing"></div>
+          <div class="opt"><span class="opt-label">Paragraph spacing <output id="ps-out"></output></span><input id="para-space" type="range" min="0.4" max="2.5" step="0.05" aria-label="Paragraph spacing"></div>
+          <div class="opt"><span class="opt-label">Text width <output id="w-out"></output></span><input id="width" type="range" min="24" max="60" step="1" aria-label="Text width"></div>
+          <div class="opt" role="radiogroup" aria-label="Font">
+            <span class="opt-label">Font</span>
+            <div class="seg">
+              <label><input type="radio" name="font" value="serif"> Book (serif)</label>
+              <label><input type="radio" name="font" value="sans"> Clean (sans)</label>
+            </div>
           </div>
-        </div>
-        <label class="check"><input type="checkbox" id="covers"> Show cover pictures</label>
-      </section>
-      <section>
-        <h3>Text layout</h3>
-        <div class="field slider-row"><span>Line spacing <output id="lh-out"></output></span><input id="line-height" type="range" min="1.2" max="2.4" step="0.1" aria-label="Line spacing"></div>
-        <div class="field slider-row"><span>Paragraph spacing <output id="ps-out"></output></span><input id="para-space" type="range" min="0.4" max="2.5" step="0.1" aria-label="Paragraph spacing"></div>
-        <div class="field slider-row"><span>Text width <output id="w-out"></output></span><input id="width" type="range" min="24" max="60" step="1" aria-label="Text width"></div>
-        <label class="check"><input type="checkbox" id="justify"> Justify text</label>
-        <label class="check"><input type="checkbox" id="hyphens"> Hyphenate long words</label>
-        <label class="check"><input type="checkbox" id="focus"> Dim the paragraphs not being read</label>
-        <button class="btn ghost small-btn" type="button" id="reset-look"><svg><use href="#i-reset"/></svg>Reset the look</button>
-        <h3 class="gap">Updates</h3>
-        <p id="update-line" class="note-line"></p>
-        <label class="check"><input type="checkbox" id="auto-update"> Install updates automatically</label>
-        <small class="note">Only Readalong's own files are replaced. Your books, text, notes and settings stay.</small>
-        <button class="btn ghost small-btn" type="button" id="update-btn">Check for updates</button>
-        <h3 class="gap">Problems</h3>
-        <p id="problems" class="note-line"></p>
-        <button class="btn ghost small-btn" type="button" id="open-log"><svg><use href="#i-folder"/></svg>Open the log folder</button>
-      </section>
-      <section>
-        <h3>Listening</h3>
-        <label class="field">
-          <span>Language of the audiobooks</span>
-          <select id="lang"></select>
-          <small>Used when making text. Pick the language if detection gets it wrong.</small>
-        </label>
-        <label class="check"><input type="checkbox" id="autoplay"> Play the next chapter when one ends</label>
-        <label class="sub-field"><span>Pauses in the reading</span>
-          <select id="pauses">
-            <option value="normal">Play them normally</option>
-            <option value="speed">Speed through them (like Jump Cutter)</option>
-            <option value="skip">Skip them</option>
-          </select></label>
-        <div class="field slider-row" id="pause-speed-row"><span>Speed during pauses <output id="pause-speed-out"></output></span><input id="pause-speed" type="range" min="1.25" max="5" step="0.05" aria-label="Speed during pauses"></div>
-        <h3 class="gap">Translation</h3>
-        <label class="check"><input type="checkbox" id="translate-on"> Translate with Google Translate</label>
-        <small class="note">Only the words you choose are sent to Google.</small>
-        <label class="check"><input type="checkbox" id="auto-translate"> Translate as soon as I select text</label>
-        <small class="note">Off: selecting shows a small menu (Translate, Highlight, Note, Copy).</small>
-        <label class="sub-field"><span>Translate into</span><select id="translate-to"></select></label>
-        <label class="sub-field"><span>If the text is already in that language, use</span><select id="translate-fallback"></select></label>
-      </section>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="justify"> Justify text</label>
+            <label class="check"><input type="checkbox" id="hyphens"> Hyphenate long words</label>
+            <label class="check"><input type="checkbox" id="focus"> Dim the paragraphs not being read</label>
+          </div>
+          <button class="btn small-btn" type="button" id="reset-look"><svg><use href="#i-reset"/></svg>Reset the look</button>
+        </section>
+      </div>
+      <div class="set-col">
+        <section>
+          <h3><svg aria-hidden="true"><use href="#i-theme"/></svg>Theme</h3>
+          <div class="themes" role="radiogroup" aria-label="Theme">
+            <label class="theme-opt"><input type="radio" name="theme" value="warm"><span class="swatch" style="--a:#16140f;--b:#e3a84b"></span>Warm</label>
+            <label class="theme-opt"><input type="radio" name="theme" value="purple"><span class="swatch" style="--a:#1e1e1e;--b:#bb6bd9"></span>Purple</label>
+            <label class="theme-opt"><input type="radio" name="theme" value="amoled"><span class="swatch" style="--a:#000;--b:#e3a84b"></span>Black</label>
+            <label class="theme-opt"><input type="radio" name="theme" value="light"><span class="swatch" style="--a:#f6f4ef;--b:#985a08"></span>Light</label>
+          </div>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="covers"> Show cover pictures</label>
+          </div>
+        </section>
+        <section>
+          <h3><svg aria-hidden="true"><use href="#i-update"/></svg>Updates</h3>
+          <p id="update-line" class="note-line"></p>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="auto-update"> Install updates automatically</label>
+            <small class="note">Only Readalong's own files are replaced. Your books, text, notes and settings stay.</small>
+          </div>
+          <button class="btn small-btn" type="button" id="update-btn">Check for updates</button>
+        </section>
+        <section>
+          <h3><svg aria-hidden="true"><use href="#i-warn"/></svg>Problems</h3>
+          <p id="problems" class="note-line"></p>
+          <button class="btn small-btn" type="button" id="open-log"><svg><use href="#i-folder"/></svg>Open the log folder</button>
+        </section>
+      </div>
+      <div class="set-col">
+        <section>
+          <h3><svg aria-hidden="true"><use href="#i-vol"/></svg>Listening</h3>
+          <label class="opt"><span class="opt-label">Language of the audiobooks</span>
+            <select id="lang"></select>
+            <small>Used when making text. Pick the language if detection gets it wrong.</small></label>
+          <label class="opt"><span class="opt-label">Pauses in the reading</span>
+            <select id="pauses">
+              <option value="normal">Play them normally</option>
+              <option value="speed">Speed through them (like Jump Cutter)</option>
+              <option value="skip">Skip them</option>
+            </select></label>
+          <div class="opt" id="pause-speed-row"><span class="opt-label">Speed during pauses <output id="pause-speed-out"></output></span><input id="pause-speed" type="range" min="1.25" max="5" step="0.05" aria-label="Speed during pauses"></div>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="autoplay"> Play the next chapter when one ends</label>
+            <label class="check"><input type="checkbox" id="boost"> Allow volume up to 300%</label>
+            <small class="note">For quiet recordings. Start low: it can get very loud.</small>
+          </div>
+        </section>
+        <section>
+          <h3><svg aria-hidden="true"><use href="#i-translate"/></svg>Translation</h3>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="translate-on"> Translate with Google Translate</label>
+            <small class="note">Only the words you choose are sent to Google.</small>
+            <label class="check"><input type="checkbox" id="auto-translate"> Translate as soon as I select text</label>
+            <small class="note">Off: selecting shows a small menu instead.</small>
+          </div>
+          <label class="opt"><span class="opt-label">Translate into</span><select id="translate-to"></select></label>
+          <label class="opt"><span class="opt-label">If the text is already in that language</span><select id="translate-fallback"></select></label>
+        </section>
+      </div>
     </div>
     <div class="dialog-actions">
       <button class="btn ghost keys-btn" type="button" id="open-keys"><svg><use href="#i-keys"/></svg>Keyboard shortcuts</button>
@@ -291,7 +305,7 @@
           <dt><kbd>Ctrl</kbd> + wheel</dt><dd>Smaller or larger text</dd>
           <dt><kbd>H</kbd></dt><dd>Highlight the selection</dd>
           <dt><kbd>N</kbd></dt><dd>Highlight it with a note</dd>
-          <dt><kbd>B</kbd></dt><dd>Bookmark this spot</dd>
+          <dt><kbd>B</kbd></dt><dd>Bookmark this spot, or remove the bookmark</dd>
           <dt><kbd>T</kbd></dt><dd>Translate the selection, or the line being read</dd>
           <dt>Select text</dt><dd>Translate, highlight, note, copy</dd>
           <dt>Right-click text</dt><dd>The same, plus play from here</dd>
@@ -322,6 +336,14 @@
   </form>
 </dialog>
 
+<!-- still playing while the library is open -->
+<section id="mini" class="mini" aria-label="Now playing" hidden>
+  <button class="btn play" id="mini-play" aria-label="Play"><svg class="ic-play"><use href="#i-play"/></svg><svg class="ic-pause"><use href="#i-pause"/></svg></button>
+  <button class="mini-go" id="mini-go"><strong id="mini-title"></strong><span id="mini-sub"></span></button>
+  <button class="btn icon ghost" id="mini-stop" aria-label="Stop" title="Stop"><svg><use href="#i-x"/></svg></button>
+</section>
+<div id="tip" class="tip" role="tooltip" popover="manual"></div>
+<input id="cover-file" type="file" accept="image/*" aria-label="Cover picture" hidden>
 <div id="drop" class="drop" hidden><p>Drop a book folder to add it</p></div>
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 

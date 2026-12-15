@@ -31,6 +31,8 @@ Click **Add book folder** and choose the folder. You can also drag the folder fr
 
 If the folder has no audio files, Readalong says so and adds nothing.
 
+**Your own cover picture:** click the arrow at the end of the book's row and pick **Choose a cover picture**. Any JPG, PNG or WebP on your PC works; if it's on a web page, save it first (right-click, **Save image as**). Readalong keeps its own small copy, so you can delete the original. The same menu removes it again.
+
 ## 4. Make the text
 
 ![Making text, with progress and time left](img/making-text.png)
@@ -53,26 +55,26 @@ Speed on an NVIDIA RTX card is about 2 minutes of audio per second. A 24-hour bo
 
 Click **Listen** (or **Resume** if you've listened before).
 
-- The line being read is highlighted, and the text scrolls so it stays in view. The paragraph it belongs to stays bright and the rest is dimmed, so your eye has one place to look.
+- The line being read is highlighted, and the text scrolls so it stays in view. What comes next is darker and what was read is darkest, so your eye has one place to look. Scroll back and the read part brightens again.
 - **Click any sentence** to jump to it.
 - If you scroll away to read ahead, following pauses. Click **Back to current line** or press `F` to return.
-- The chapter list on the left shows a check mark next to chapters that have text. Click one to switch.
-- At the bottom: speed (click to cycle 0.75× to 2×), previous/next chapter, back/forward 15 seconds, volume (the speaker mutes, the slider sets the level; `↑` `↓` and `M` work too), and text size. Volume, speed and text size are remembered.
+- Click a chapter in the list on the left to switch. While some chapters still have no text, the ones that do show a check mark.
+- At the bottom: speed (click for a list from 0.5× to 3×), previous/next chapter, back/forward 15 seconds, volume (the speaker mutes, the slider moves in steps of 5, and you can type an exact percentage next to it; `↑` `↓` and `M` work too), and text size. Volume, speed and text size are remembered.
 - Media keys on your keyboard and headset work, and so does the Windows media overlay.
 
-When a chapter ends, the next one starts. Your place is saved every few seconds, so closing the app at any point is safe.
+When a chapter ends, it is marked as listened and the next one starts. Going back to the library while a book plays keeps it playing, with a small bar at the bottom; if it's paused, the book closes. Your place is saved every few seconds, so closing the app at any point is safe.
 
 **Selecting text.** Double-click a word or drag over a phrase and a small menu appears: **Translate**, **Highlight**, **Add note**, **Copy** and **Search on Google**. Right-click a word for the same menu plus **Play from here** (`Shift+F10` opens it from the keyboard). With text selected, `T` translates it, `H` highlights it and `N` adds a note. With nothing selected, `T` translates the line being read.
 
 Highlights stay with the book. Highlights with a note get a dotted underline; right-click one to read, edit or remove the note. Playback pauses while a translation is open and carries on when you close it (`Esc` or click outside). The first time, Readalong asks before turning translation on, because it sends the words you chose to Google Translate. Nothing else leaves your computer. If you'd rather translate straight away when you select, turn on **Translate as soon as I select text** in Settings.
 
-**The side panel** has four tabs. **Chapters** lists every chapter with its length and title (taken from the audio file's tags), a thin bar for how much you've heard, and the book's cover picture. Right-click a chapter to mark it as listened (or not), mark everything before it, or reset its progress. **Notes** lists your highlights and notes, **Bookmarks** your bookmarks (press `B`, or the bookmark button at the top right, to add one), and **Search** finds a word anywhere in the book; click any of them to jump there. The button next to the back arrow hides or shows the panel. `Ctrl` + mouse wheel changes the text size.
+**The side panel** has three tabs. **Chapters** lists every chapter with its length and title (taken from the audio file's tags), a thin bar for how much you've heard, and the book's cover picture. Right-click a chapter to mark it as listened (or not), mark everything before it, or reset that chapter or the whole book. **Notes** lists your bookmarks, highlights and notes in the order of the book, and **Search** finds a word anywhere in the book; click any of them to jump there. Press `B` or the bookmark button at the top right to bookmark your spot; press it again there to remove the bookmark. Bookmarks and highlights can both have a note: write it right in the list, and it saves while you type. Drag the edge of the panel to make it wider. The button next to the back arrow hides or shows the panel. `Ctrl` + mouse wheel changes the text size.
 
 **Skipping pauses.** Click the speed (bottom left) and pick **Pauses: speed through** to play the silences between sentences faster, the way the Jump Cutter browser extension does, or **Pauses: skip** to jump over them. Readalong finds the pauses in advance, so the start of a word is never cut. The speed turns accent-coloured with a dot while this is on, and Listening stats shows how much time it has saved. How much depends on the narrator: about 1 to 9% on a fast reader, more on slow ones. You can set the speed used in pauses in Settings.
 
 **Sleep timer.** The moon button at the top stops playback after 10 to 90 minutes, or at the end of the chapter. The sound fades out over the last 10 seconds.
 
-**Translating the whole chapter.** The globe button at the top translates the chapter sentence by sentence. Pick **Translation under each paragraph** to read both side by side, or **Translation instead of the text** to read only the translation. Either way the translated sentence that matches what is being spoken lights up, and clicking one plays from there. Your choice is remembered; **Turn off** in the same menu brings back the plain text.
+**Translating the whole chapter.** The translate button at the top translates the chapter sentence by sentence. Pick **Translation under each paragraph** to read both side by side, or **Translation instead of the text** to read only the translation. Either way the translated sentence that matches what is being spoken lights up, and clicking one plays from there. Your choice is remembered; **Turn off** in the same menu brings back the plain text.
 
 **Stats.** The chart button in the library shows how long you listened today, this week and overall, and about how much is left of each book at your speed.
 
@@ -80,11 +82,12 @@ Press `,` or `.` to step to the previous or next line. Press `?` at any time to 
 
 ## 6. Settings
 
-Click the gear icon in the library.
+Click the gear icon. With a book open, Settings sits beside the text, so you see every change in the book itself.
 
-- **Look:** four themes (warm, gray and purple, black for AMOLED screens, light), the text size with a preview, a book or clean font, line spacing, paragraph spacing, text width, justified text, hyphenation, whether paragraphs you're not reading are dimmed, and whether cover pictures show. **Reset the look** puts them back.
+- **Reading text and theme:** size, spacing, width, font and theme, with a preview that changes as you go. **Reset the look** puts them back.
 - **Language of the audiobooks:** leave it on *Detect automatically* unless the text comes out in the wrong language. Then pick the language and make the text again (see below).
 - **Play the next chapter when one ends:** on by default.
+- **Allow volume up to 300%:** for quiet recordings. The volume slider then goes past 100%, and loud parts are held back so they don't crackle.
 - **Translation:** on or off, whether selecting translates straight away, the language to translate into (85 languages), and the language to use instead when the text is already in that one. For example, *English* with *Turkish* as the fallback translates Turkish books into English and English books into Turkish.
 - **Updates:** Readalong checks for a new version once a day and installs it in the background, then offers to restart. It replaces only its own files; your books, text, notes and settings stay. You can turn this off or check by hand.
 - **Problems:** how many problems were logged since the app started, and a button that opens the log folder. Send `log.txt` (and `crash.txt` if there is one) along with a bug report.
@@ -104,6 +107,8 @@ mpv --force-window=yes "D:\Audiobooks\Some Book"
 
 ## Troubleshooting
 
+**"Library file could not be read" in the log.** Readalong went back to the copy made the last time it started. The damaged file is kept as `state.damaged-….json` in `%APPDATA%\Readalong`.
+
 **"The graphics card ran out of memory."** A game or another app is using the GPU. Close it and click **Make text** again.
 
 **"The GPU libraries didn't load."** Open a command prompt in the Readalong folder and run `install.bat -Repair`. It downloads every package again (about 1.3 GB).
@@ -114,7 +119,7 @@ mpv --force-window=yes "D:\Audiobooks\Some Book"
 
 **The text is in the wrong language, or one chapter came out badly.** Delete that chapter's `.srt` file, pick the language in Settings, and click **Make text**. Only chapters without an `.srt` are redone. To redo the whole book, delete all its `.srt` files.
 
-**"Folder not found."** The book was moved or renamed. Remove it (bin icon) and add the folder again from its new place. Removing never deletes files.
+**"Folder not found."** The book was moved or renamed. Remove it (the arrow at the end of its row, then **Remove from library**) and add the folder again from its new place. Removing never deletes files.
 
 **"This audio file can't be played."** The file is damaged, or in a format the player doesn't support (for example WMA or DRM-protected Audible AAX). Convert it to MP3 or M4A first.
 

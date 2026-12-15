@@ -173,9 +173,7 @@ def main():
     server.window = window
     server.restart_hook = lambda: restart(window)
     import threading
-    t = threading.Timer(15, server.auto_update)  # after start-up, so it never slows the window down
-    t.daemon = True  # closing the window must not wait for it
-    t.start()
+    threading.Thread(target=server.auto_update_loop, daemon=True).start()  # daemon: closing must not wait for it
     # Set before the window first appears, so Python's icon never flashes on the taskbar.
     window.events.before_show += lambda: set_icon(window)
     window.events.loaded += lambda: watch_webview(window)

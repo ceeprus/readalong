@@ -19,8 +19,8 @@ const S = {
 async function api(path, opts = {}) {
   const res = await fetch("/api" + path, {
     method: opts.method || "GET",
-    headers: { "X-Token": TOKEN, ...(opts.body ? { "Content-Type": "application/json" } : {}) },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    headers: { "X-Token": TOKEN, ...(opts.body ? { "Content-Type": opts.body instanceof Blob ? opts.body.type : "application/json" } : {}) },
+    body: opts.body instanceof Blob ? opts.body : opts.body ? JSON.stringify(opts.body) : undefined,
   });
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }
@@ -61,35 +61,33 @@ function fmtLength(sec) {
   const m = Math.round((sec || 0) / 60);
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
-// A chapter counts as listened when marked read, or when your place is past it (unless marked unread).
-function chapterRead(b, i) {
-  const mark = (b.read || {})[i];
-  if (mark !== undefined) return mark;
-  return !!b.position && i < b.position.chapter;
-}
+// Each chapter remembers its own progress, so nothing done to one chapter changes another.
+const chapterRead = (b, i) => !!(b.read || {})[i];
 function chapterDone(b, i) {
-  if (chapterRead(b, i)) return 1;
-  const pos = b.position, c = b.chapters[i];
-  return pos && pos.chapter === i && c?.dur ? Math.min(1, pos.time / c.dur) : 0;
+  const c = b.chapters[i];
+  return chapterRead(b, i) ? 1 : c?.dur ? Math.min(1, ((b.progress || {})[i] || 0) / c.dur) : 0;
 }
 function bookProgress(b) {
   if (!b.dur) return 0;
   return b.chapters.reduce((sum, c) => sum + chapterDone(b, c.i) * (c.dur || 0), 0) / b.dur;
 }
-// Back to "not started": not listened, and your place in it goes back to the start.
-async function resetChapter(i) {
-  if (S.book.position?.chapter === i || S.ch === i) {
-    if (S.ch === i) { audio.currentTime = 0; syncText(true); updateTime(); }
-    S.book.position = { chapter: i, time: 0 };
-    api(`/books/${S.book.id}/position`, { method: "POST", body: S.book.position }).catch(() => {});
+// Not listened: forgets the progress of those chapters. The one that is open also goes back to its start.
+async function unlisten(chs) {
+  if (chs.includes(S.ch)) {
+    audio.currentTime = 0;
+    syncText(true); updateTime();
+    savedAt = { chapter: S.ch, time: 0 };
+    S.book.position = { ...savedAt };
+    await api(`/books/${S.book.id}/position`, { method: "POST", body: savedAt }).catch(() => {});
   }
-  await markRead([i], false);
+  await markRead(chs, false);
 }
 async function markRead(chs, read) {
+  if (!chs.length) return;
   try {
     const r = await api(`/books/${S.book.id}/read`, { method: "POST", body: { chapters: chs, read } });
-    S.book.read = r.read;
-    renderChapters();
+    if (S.book) Object.assign(S.book, { read: r.read, progress: r.progress });
+    if (S.book) renderChapters();
   } catch (e) { toast(e.message, "error"); }
 }
 // Live progress for the chapter being played, without rebuilding the list.
@@ -98,6 +96,8 @@ function updateChapterBar() {
   if (bar && S.book) bar.style.setProperty("--p", chapterDone(S.book, S.ch) * 100 + "%");
 }
 const coverUrl = (bid, i) => `/api/books/${bid}/cover/${i}?t=${encodeURIComponent(TOKEN)}`;
+// The picture for a whole book: the user's own, else the one from its audio files.
+const bookCover = (b) => b.own_cover ? `/api/books/${b.id}/cover?v=${b.own_cover}&t=${encodeURIComponent(TOKEN)}` : b.cover != null ? coverUrl(b.id, b.cover) : null;
 const prettyName = (stem) => stem.replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
 
 function toast(msg, kind = "info", ms = 4500, action = null) {
@@ -105,9 +105,10 @@ function toast(msg, kind = "info", ms = 4500, action = null) {
   const t = el("div", { class: "toast " + kind }, el("span", {}, msg),
     action ? el("span", { class: "toast-actions" },
       el("button", { class: "btn primary small-btn", onclick: () => { close(); action.run(); } }, action.label),
-      el("button", { class: "btn ghost small-btn", onclick: close }, "Later")) : null);
+      action.other === null ? null : el("button", { class: "btn ghost small-btn", onclick: close }, "Later")) : null);
   $("#toasts").append(t);
-  if (!action) setTimeout(close, ms);
+  if (ms) setTimeout(close, ms);
+  return t;
 }
 
 function confirmBox(title, text, yes) {
@@ -208,15 +209,15 @@ function renderLibrary() {
 
     const actions = [];
     if (b.exists && j && j.state !== "error") {
-      actions.push(el("button", { class: "btn ghost", "data-focus-key": "cancel-" + b.id, onclick: () => cancelJob(b.id) }, "Stop"));
+      actions.push(el("button", { class: "btn ghost", "data-focus-key": "cancel-" + b.id, onclick: () => cancelJob(b.id) }, icon("x"), "Stop"));
     } else if (b.exists && missing > 0) {
       actions.push(el("button", { class: "btn" + (b.with_text ? "" : " primary"), "data-focus-key": "make-" + b.id, onclick: () => startJob(b.id) },
-        b.with_text ? `Make text for ${missing} more` : "Make text"));
+        icon("text"), b.with_text ? `Make text for ${missing} more` : "Make text"));
     }
     if (b.exists && total && (b.with_text > 0 || missing === 0)) {
-      actions.push(el("button", { class: "btn primary", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, pos ? "Resume" : "Listen"));
+      actions.push(el("button", { class: "btn primary", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, icon("play"), pos ? "Resume" : "Listen"));
     } else if (b.exists && total) {
-      actions.push(el("button", { class: "btn", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, "Listen"));
+      actions.push(el("button", { class: "btn", "data-focus-key": "open-" + b.id, onclick: () => openBook(b.id) }, icon("play"), "Listen"));
     }
     if (b.exists) actions.push(el("button", { class: "btn icon ghost", "aria-label": `Show ${b.title} in Explorer`, title: "Show in Explorer", "data-focus-key": "dir-" + b.id,
       onclick: () => api("/reveal", { method: "POST", body: { book_id: b.id } }).catch((e) => toast(e.message, "error")) }, icon("folder")));
@@ -228,14 +229,17 @@ function renderLibrary() {
           { icon: "copy", label: "Copy folder path", run: () => copyText(b.path) },
           b.exists ? { icon: "folder", label: "Show in Explorer", run: () => api("/reveal", { method: "POST", body: { book_id: b.id } }).catch((er) => toast(er.message, "error")) } : null,
           { sep: true },
+          { icon: "image", label: b.own_cover ? "Change the cover picture…" : "Choose a cover picture…", run: () => pickCover(b) },
+          b.own_cover ? { icon: "reset", label: "Remove my cover picture", run: () => saveCover(b, null) } : null,
+          { sep: true },
           { icon: "trash", label: "Remove from library…", danger: true, run: () => removeBook(b) },
         ], r.right - 240, r.bottom + 4, { returnFocus: e.currentTarget });
       } }, icon("down")));
 
     const progress = bookProgress(b);
-    const pic = S.settings.covers !== false && b.cover != null && b.exists;
+    const pic = S.settings.covers !== false && (b.own_cover || b.exists) ? bookCover(b) : null;
     const row = el("li", { class: "book" + (b.exists ? "" : " missing") + (pic ? " with-pic" : "") },
-      pic ? el("img", { class: "book-pic", alt: "", src: coverUrl(b.id, b.cover) }) : null,
+      pic ? el("img", { class: "book-pic", alt: "", src: pic }) : null,
       el("div", { class: "book-main" },
         el("button", { class: "book-title", disabled: !b.exists || !total, "data-focus-key": "title-" + b.id, onclick: () => openBook(b.id) }, b.title),
         el("p", { class: "book-meta" }, meta)),
@@ -304,9 +308,38 @@ function showPathForm() {
   $("#path-input").focus();
 }
 
+// ---------- own cover picture ----------
+function pickCover(b) {
+  const input = $("#cover-file");
+  input.value = ""; // choosing the same file again must still count
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch { return toast("That file can't be opened as a picture. Use a JPG, PNG or WebP.", "error"); }
+    const k = Math.min(1, 800 / Math.max(bmp.width, bmp.height)); // shown at 200 px at most, so 800 stays sharp
+    const c = el("canvas", { width: Math.max(1, Math.round(bmp.width * k)), height: Math.max(1, Math.round(bmp.height * k)) });
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; // see-through pictures get a white background
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    c.toBlob((jpg) => saveCover(b, jpg), "image/jpeg", 0.9);
+  };
+  input.click();
+}
+async function saveCover(b, jpg) {
+  try {
+    await api(`/books/${b.id}/cover`, jpg ? { method: "POST", body: jpg } : { method: "DELETE" });
+    if (jpg && S.settings.covers === false) await saveSetting({ covers: true }); // they want to see it
+    await loadLibrary();
+    toast(jpg ? "Cover picture saved" : "Cover picture removed");
+  } catch (e) { toast(e.message, "error"); }
+}
+
 async function removeBook(b) {
   const ok = await confirmBox(`Remove ${b.title}?`, "It leaves the library. The audio files and their text stay on your disk.", "Remove");
   if (!ok) return;
+  if (S.book?.id === b.id) closeBook(); // it may still be playing
   const idx = S.lib.findIndex((x) => x.id === b.id);
   try { await api("/books/" + b.id, { method: "DELETE" }); await loadLibrary(); }
   catch (e) { return toast(e.message, "error"); }
@@ -337,6 +370,7 @@ function updateLine(u) {
     checking: "Checking for updates…",
     current: `Readalong ${u.current} is up to date.`,
     available: `Version ${u.latest} is available (you have ${u.current}).`,
+    waiting: `Version ${u.latest} installs when the text being made is done.`,
     installing: `Installing version ${u.latest}…`,
     ready: `Version ${u.latest} is installed. Restart Readalong to use it.`,
     error: u.message || "Couldn't check for updates.",
@@ -355,7 +389,7 @@ function renderUpdate() {
   $("#update-line").textContent = updateLine(u) || "";
   const b = $("#update-btn");
   b.textContent = u.state === "available" ? "Install now" : u.state === "ready" ? "Restart now" : "Check for updates";
-  b.disabled = u.state === "checking" || u.state === "installing";
+  b.disabled = ["checking", "waiting", "installing"].includes(u.state);
 }
 async function restartApp() {
   savePosition(true);
@@ -406,6 +440,15 @@ let loadSeq = 0;
 const isNarrow = () => matchMedia("(max-width: 860px)").matches;
 
 async function openBook(id, startCh, startTime) {
+  if (S.book?.id === id) { // still playing while the library was open: just go back to it
+    showView("player");
+    showMini();
+    renderChapters();
+    resumeFollowing();
+    syncText(true);
+    return $("#play").focus();
+  }
+  if (S.book) closeBook();
   try {
     S.book = await api("/books/" + id);
   } catch (e) { return toast(e.message, "error"); }
@@ -419,18 +462,22 @@ async function openBook(id, startCh, startTime) {
   $("#search-input").value = ""; $("#search-list").replaceChildren();
   renderChapters();
   showView("player");
-  if (matchMedia("(max-width: 860px)").matches) setChaptersOpen(false);
+  if (isNarrow()) setChaptersOpen(false);
+  savedAt = { chapter: ch, time: t };
   await loadChapter(ch, t, false);
   $("#play").focus();
 }
 
 async function refreshBook() {
   if (!S.book) return;
+  const id = S.book.id;
   let fresh;
-  try { fresh = await api("/books/" + S.book.id); } catch (e) {
-    if (/not found/i.test(e.message)) { toast("This book was removed from the library.", "error"); backToLibrary(); }
+  try { fresh = await api("/books/" + id); } catch (e) {
+    if (S.book?.id !== id) return;
+    if (/not found/i.test(e.message)) { toast("This book was removed from the library.", "error"); closeBook(); showView("library"); loadLibrary().catch(() => {}); }
     return;
   }
+  if (S.book?.id !== id) return; // left the book while waiting
   const hadText = S.book.chapters[S.ch]?.has_text;
   S.book = fresh;
   renderChapters();
@@ -443,8 +490,9 @@ function renderChapters() {
   const covers = S.settings.covers !== false;
   const pics = covers && S.book.chapter_covers; // a picture per chapter only when they differ
   const bc = $("#book-cover");
-  bc.hidden = !(covers && !S.book.chapter_covers && S.book.cover != null);
-  if (!bc.hidden) bc.src = coverUrl(S.book.id, S.book.cover);
+  const big = covers && (S.book.own_cover || !S.book.chapter_covers) ? bookCover(S.book) : null;
+  bc.hidden = !big;
+  if (big) bc.src = big;
   list.replaceChildren(...S.book.chapters.map((c) =>
     el("li", {}, el("button", { class: "chapter", "aria-current": c.i === S.ch ? "true" : "false",
       onclick: () => {
@@ -478,6 +526,7 @@ async function loadChapter(i, t = 0, play = true) {
   if (!S.book || i < 0 || i >= S.book.chapters.length) return;
   savePosition();
   S.ch = i;
+  S.startAt = t;
   const c = S.book.chapters[i];
   for (const b of document.querySelectorAll(".chapter")) b.setAttribute("aria-current", b.parentElement === $("#chapter-list").children[i] ? "true" : "false");
   $("#chapter-list").children[i]?.scrollIntoView({ block: "nearest" });
@@ -495,6 +544,7 @@ async function loadChapter(i, t = 0, play = true) {
     updateTime();
   }, { once: true });
   setMediaSession();
+  showMini();
   loadPauses(i);
   await loadText(i);
   if (play) audio.play().catch(() => {});
@@ -505,14 +555,19 @@ async function loadText(i) {
   S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null;
   $("#tr-pop").hidden = true; $("#ctx").hidden = true; // the text they pointed at is gone
   $("#follow").hidden = true;
+  const bid = S.book.id;
+  const moved = () => S.book?.id !== bid || i !== S.ch; // went somewhere else while loading
   let data = { cues: null };
   reader.replaceChildren(el("p", { class: "loading-line", role: "status" }, "Loading the text…"));
   try { data = await api(`/books/${S.book.id}/text/${i}`); } catch (e) {
-    if (i === S.ch) reader.replaceChildren(el("p", { class: "loading-line", role: "alert" }, "Couldn't load this chapter's text: " + e.message));
+    if (!moved()) reader.replaceChildren(el("p", { class: "loading-line", role: "alert" }, "Couldn't load this chapter's text: " + e.message));
     return;
   }
-  if (i !== S.ch) return; // user moved on while loading
-  if (!data.cues || !data.cues.length) return renderNoText();
+  if (moved()) return;
+  if (!data.cues) return renderNoText();
+  if (!data.cues.length) { // text was made, but nobody speaks (music, silence)
+    return reader.replaceChildren(el("p", { class: "loading-line" }, "No speech was found in this chapter. You can still listen to it."));
+  }
   S.cues = data.cues;
   const frag = document.createDocumentFragment();
   frag.append(el("h2", {}, prettyName(S.book.chapters[i].name)));
@@ -621,6 +676,16 @@ function resumeFollowing() {
 let raf = 0;
 function tick() { applyPauses(); syncText(); updateTime(); raf = audio.paused ? 0 : requestAnimationFrame(tick); }
 
+// A hidden window gets no animation frames, but pauses still have to end on time: use a timer there.
+let hiddenTick = 0;
+document.addEventListener("visibilitychange", () => {
+  clearInterval(hiddenTick);
+  if (document.hidden) {
+    savePosition(true);
+    hiddenTick = setInterval(() => { if (!audio.paused && pauseMode() !== "normal") applyPauses(); }, 50);
+  } else { pollSoon(); }
+});
+
 let seeking = false;
 function updateTime() {
   const d = audio.duration || 0, t = audio.currentTime || 0;
@@ -632,15 +697,26 @@ function updateTime() {
     $("#seek").style.setProperty("--p", v / 10 + "%");
   }
   $("#seek").setAttribute("aria-valuetext", `${fmt(t)} of ${fmt(d)}`);
+  if (!$("#mini").hidden) {
+    const sub = `${prettyName(S.book.chapters[S.ch].name)} · ${fmt(d - t)} left`;
+    if ($("#mini-sub").textContent !== sub) $("#mini-sub").textContent = sub;
+    $("#mini").style.setProperty("--p", (d ? (t / d) * 100 : 0) + "%");
+  }
 }
 
 function setPlaying(on) {
-  $("#play").classList.toggle("playing", on);
-  $("#play").setAttribute("aria-label", on ? "Pause" : "Play");
+  for (const b of [$("#play"), $("#mini-play")]) {
+    b.classList.toggle("playing", on);
+    b.setAttribute("aria-label", on ? "Pause" : "Play");
+  }
   if ("mediaSession" in navigator) navigator.mediaSession.playbackState = on ? "playing" : "paused";
 }
 
-function togglePlay() { if (!S.book) return; audio.paused ? audio.play().catch((e) => toast("Couldn't play this file: " + e.message, "error")) : audio.pause(); }
+function togglePlay() {
+  if (!S.book) return;
+  if (audio.error) return loadChapter(S.ch, audio.currentTime || S.startAt, true); // a failed file only plays after loading it again
+  audio.paused ? audio.play().catch((e) => toast("Couldn't play this file: " + e.message, "error")) : audio.pause();
+}
 function skip(sec) { if (!audio.duration) return; audio.currentTime = Math.max(0, Math.min(audio.duration - 0.25, audio.currentTime + sec)); syncText(true); updateTime(); }
 
 function setSpeed(v) {
@@ -665,8 +741,9 @@ async function loadPauses(i) {
   pauseMap = [];
   if (pauseMode() === "normal" || !S.book) return;
   try {
-    const r = await api(`/books/${S.book.id}/pauses/${i}`);
-    if (S.ch !== i) return;
+    const bid = S.book.id;
+    const r = await api(`/books/${bid}/pauses/${i}`);
+    if (S.ch !== i || S.book?.id !== bid) return;
     pauseMap = r.pauses.map(([a, b]) => [a + MARGIN_AFTER, b - MARGIN_BEFORE]).filter(([a, b]) => b - a > 0.08);
     if (i + 1 < S.book.chapters.length) api(`/books/${S.book.id}/pauses/${i + 1}`).catch(() => {}); // ready for the next one
   } catch { /* no map: play normally */ }
@@ -704,18 +781,45 @@ function setPauseMode(mode) {
 }
 
 // Volume: the slider is 0-100 and the audio level is its square, so the slider feels even to the ear.
+// With the boost on it goes to 300: past 100 the sound is amplified, and a limiter keeps loud parts from crackling.
+const maxVolume = () => (S.settings.boost ? 3 : 1);
+const volumeNow = () => Math.max(0, Math.min(maxVolume(), S.settings.volume ?? 1));
+let amp = null; // made the first time it is needed; from then on all sound runs through it
+function applyBoost(v) {
+  if (!amp && v <= 1) return;
+  if (!amp) {
+    const ac = new AudioContext(), gain = ac.createGain(), limit = ac.createDynamicsCompressor();
+    limit.threshold.value = -2; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.002; limit.release.value = 0.1;
+    ac.createMediaElementSource(audio).connect(gain);
+    const trim = ac.createGain();
+    trim.gain.value = 0.9; // room for the fastest peaks, which slip past the limiter (measured up to 1.08)
+    limit.connect(trim).connect(ac.destination);
+    amp = { ac, gain, limit, trim, on: null };
+  }
+  const on = v > 1;
+  if (amp.on !== on) { // at 100 and below the limiter is out of the way, so the sound is untouched
+    amp.gain.disconnect();
+    amp.gain.connect(on ? amp.limit : amp.ac.destination);
+    amp.on = on;
+  }
+  amp.gain.gain.value = Math.max(1, v);
+  if (!audio.paused) amp.ac.resume();
+}
 function applyVolume() {
-  const v = Math.max(0, Math.min(1, S.settings.volume ?? 1));
+  const v = volumeNow();
   const muted = !!S.settings.muted || v === 0;
-  audio.volume = v * v;
+  audio.volume = Math.min(1, v * v);
   audio.muted = muted;
+  applyBoost(v);
   const slider = $("#volume");
+  slider.max = maxVolume() * 100;
   slider.value = Math.round(v * 100);
-  slider.style.setProperty("--p", (muted ? 0 : v * 100) + "%");
+  slider.style.setProperty("--p", (muted ? 0 : (v / maxVolume()) * 100) + "%");
+  if (document.activeElement !== $("#volume-out")) $("#volume-out").value = Math.round(v * 100) + "%"; // not while typing
   slider.setAttribute("aria-valuetext", muted ? "Muted" : `${Math.round(v * 100)}%`);
   $("#mute").classList.toggle("muted", muted);
   $("#mute").setAttribute("aria-label", muted ? "Unmute" : "Mute");
-  $("#mute").title = muted ? "Unmute (M)" : "Mute (M)";
+  $("#mute").dataset.tip = muted ? "Unmute (M)" : "Mute (M)";
 }
 function saveVolume() {
   clearTimeout(saveVolume.t);
@@ -725,7 +829,7 @@ function saveVolume() {
   }, 300);
 }
 function setVolume(v) {
-  S.settings.volume = Math.max(0, Math.min(1, v));
+  S.settings.volume = Math.max(0, Math.min(maxVolume(), v));
   if (S.settings.volume > 0) S.settings.muted = false; // moving the volume up unmutes, like any player
   applyVolume();
   saveVolume();
@@ -753,16 +857,17 @@ function applyTextSize() {
   root.dataset.theme = S.settings.theme || "warm";
   root.dataset.font = S.settings.font || "serif";
   localStorage.setItem("theme", root.dataset.theme); // index.html applies it before the first paint
-  $("#reader").classList.toggle("focus-mode", S.settings.focus !== false);
-  $("#size-preview").style.fontSize = px + "px";
   const st = S.settings, rs = root.style;
   rs.setProperty("--line-height", st.line_height ?? 1.7);
   rs.setProperty("--para-space", (st.para_space ?? 1.15) + "em");
   rs.setProperty("--measure", (st.width ?? 34) + "em");
-  $("#reader").classList.toggle("justify", !!st.justify);
-  $("#reader").classList.toggle("hyphens", !!st.hyphens);
+  for (const r of document.querySelectorAll(".reader")) { // the book text and its preview in Settings
+    r.classList.toggle("focus-mode", st.focus !== false);
+    r.classList.toggle("justify", !!st.justify);
+    r.classList.toggle("hyphens", !!st.hyphens);
+  }
   for (const [id, out, v, f] of [["#line-height", "#lh-out", st.line_height ?? 1.7, (x) => x.toFixed(1)],
-    ["#para-space", "#ps-out", st.para_space ?? 1.15, (x) => x.toFixed(1)], ["#width", "#w-out", st.width ?? 34, (x) => x + " ch"]]) {
+    ["#para-space", "#ps-out", st.para_space ?? 1.15, (x) => x.toFixed(2)], ["#width", "#w-out", st.width ?? 34, (x) => x + " em"]]) {
     const input = $(id);
     input.value = v;
     input.style.setProperty("--p", ((v - input.min) / (input.max - input.min)) * 100 + "%");
@@ -787,39 +892,63 @@ function setTextSize(px) {
 }
 
 let lastSaved = 0;
+let savedAt = null; // the place this page last loaded or saved
 function savePosition(beacon = false) {
-  if (!S.book || !audio.src) return;
+  // before the file has opened, the player stands at 0:00, which would overwrite your real place
+  if (!S.book || !audio.getAttribute("src") || audio.readyState < 1) return;
   const body = { chapter: S.ch, time: audio.currentTime || 0 };
+  // not moved: nothing to save
+  if (savedAt?.chapter === body.chapter && Math.abs(savedAt.time - body.time) < 0.5) return;
+  const before = savedAt;
+  savedAt = body;
   if (beacon) {
     navigator.sendBeacon(`/api/books/${S.book.id}/position?t=${encodeURIComponent(TOKEN)}`, new Blob([JSON.stringify(body)], { type: "application/json" }));
   } else {
-    api(`/books/${S.book.id}/position`, { method: "POST", body }).catch(() => {});
+    api(`/books/${S.book.id}/position`, { method: "POST", body }).catch(() => { if (savedAt === body) savedAt = before; }); // not saved: try again next time
   }
   S.book.position = body;
+  (S.book.progress ??= {})[S.ch] = body.time;
   updateChapterBar();
   lastSaved = Date.now();
 }
-
 function setMediaSession() {
   if (!("mediaSession" in navigator) || !S.book) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: prettyName(S.book.chapters[S.ch].name), album: S.book.title, artist: "Readalong" });
-  const h = { play: () => audio.play(), pause: () => audio.pause(), seekbackward: () => skip(-15), seekforward: () => skip(15),
+  const c = S.book.chapters[S.ch];
+  const pic = !S.book.own_cover && c.cover ? coverUrl(S.book.id, S.ch) : bookCover(S.book);
+  navigator.mediaSession.metadata = new MediaMetadata({ title: prettyName(c.name), album: S.book.title, artist: S.book.title,
+    artwork: pic ? [{ src: pic }] : [] });
+  const h = { play: () => { if (audio.paused) togglePlay(); }, pause: () => audio.pause(), seekbackward: () => skip(-15), seekforward: () => skip(15),
     previoustrack: () => loadChapter(S.ch - 1, 0, true), nexttrack: () => loadChapter(S.ch + 1, 0, true) };
   for (const [k, f] of Object.entries(h)) { try { navigator.mediaSession.setActionHandler(k, f); } catch { /* unsupported */ } }
 }
 
+// Back keeps a playing book going (with a small bar in the library); a paused one is closed.
 function backToLibrary() {
-  $("#tr-pop").hidden = true;
-  savePosition();
-  audio.pause();
   const was = S.book?.id;
-  S.book = null;
-  audio.removeAttribute("src"); audio.load();
+  $("#tr-pop").hidden = true;
+  if (audio.paused) closeBook(); else savePosition();
   showView("library");
+  showMini();
   loadLibrary()
     .then(() => ($(`[data-focus-key="title-${was}"]`) || $("#add-book-empty"))?.focus()) // land on the book you left
     .catch((e) => toast(e.message, "error"));
 }
+function closeBook() {
+  savePosition();
+  S.book = null;
+  audio.pause();
+  audio.removeAttribute("src"); audio.load();
+  showMini();
+}
+function showMini() {
+  $("#mini").hidden = !S.book || !$("#player").hidden;
+  if ($("#mini").hidden) return;
+  $("#mini-title").textContent = S.book.title;
+  updateTime();
+}
+$("#mini-play").addEventListener("click", () => togglePlay());
+$("#mini-go").addEventListener("click", () => openBook(S.book.id));
+$("#mini-stop").addEventListener("click", () => { closeBook(); loadLibrary().catch(() => {}); });
 
 function setChaptersOpen(open) {
   const p = $("#player");
@@ -833,14 +962,19 @@ function chaptersOpen() {
 }
 
 // ---------- events ----------
+audio.addEventListener("play", () => {
+  amp?.ac.resume(); // the browser keeps it asleep until something is played
+  if (S.inApp) setTimeout(() => api("/playing", { method: "POST" }).catch(() => {}), 1500); // Windows lists the sound a moment after it starts
+});
 audio.addEventListener("play", () => { setPlaying(true); if (!raf) raf = requestAnimationFrame(tick); });
 audio.addEventListener("pause", () => { setPlaying(false); savePosition(); });
 audio.addEventListener("timeupdate", () => {
   const bar = $("#chapter-list").children[S.ch]?.querySelector(".ch-bar i");
-  if (bar && S.book && !chapterRead(S.book, S.ch) && audio.duration) bar.style.setProperty("--p", (audio.currentTime / audio.duration) * 100 + "%"); if (!raf) { syncText(); updateTime(); } if (Date.now() - lastSaved > 5000 && !audio.paused) savePosition(); });
+  if (bar && S.book && !chapterRead(S.book, S.ch) && audio.duration) bar.style.setProperty("--p", (audio.currentTime / audio.duration) * 100 + "%"); showBookmark(); if (!raf) { syncText(); updateTime(); } if (Date.now() - lastSaved > 5000 && !audio.paused) savePosition(); });
 audio.addEventListener("durationchange", updateTime);
 audio.addEventListener("seeked", () => { syncText(!skippingPause); skippingPause = false; }); // a skipped pause scrolls smoothly, a real seek jumps
 audio.addEventListener("ended", () => {
+  markRead([S.ch], true);
   if (sleep.chapter) { // sleep timer set to "end of this chapter"
     sleep.chapter = false; showSleep(); savePosition(); toast("Sleep timer: paused at the end of the chapter");
     if (S.ch < S.book.chapters.length - 1) loadChapter(S.ch + 1, 0, false);
@@ -870,7 +1004,26 @@ $("#speed").addEventListener("click", (e) => {
   ], r.left, $(".transport").getBoundingClientRect().top - 6, { returnFocus: e.currentTarget });
 });
 $("#mute").addEventListener("click", toggleMute);
-$("#volume").addEventListener("input", (e) => setVolume(e.target.value / 100)); // follows the pointer 1:1
+// The slider and the arrow keys move in steps of 5; any other number can be typed next to it.
+const stepVolume = (dir) => { const p = volumeNow() * 100; setVolume((dir > 0 ? Math.floor(p / 5 + 0.01) * 5 + 5 : Math.ceil(p / 5 - 0.01) * 5 - 5) / 100); };
+$("#volume").addEventListener("input", (e) => setVolume(Math.round(e.target.value / 5) * 5 / 100));
+$("#volume").addEventListener("keydown", (e) => {
+  const dir = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+  if (dir) { e.preventDefault(); stepVolume(dir); }
+});
+const volBox = $("#volume-out");
+volBox.addEventListener("focus", () => volBox.select());
+volBox.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" && e.key !== "Escape") return;
+  e.stopPropagation();
+  if (e.key === "Escape") volBox.value = "";
+  volBox.blur();
+});
+volBox.addEventListener("blur", () => {
+  const n = parseInt(volBox.value, 10);
+  if (n > 100 && !S.settings.boost) toast("To go past 100%, turn on Allow volume up to 300% in Settings.");
+  if (n >= 0) setVolume(n / 100); else applyVolume(); // nothing usable typed: back to what it was
+});
 $("#size-down").addEventListener("click", () => setTextSize(S.settings.text_size - 2));
 $("#size-up").addEventListener("click", () => setTextSize(S.settings.text_size + 2));
 $("#back").addEventListener("click", backToLibrary);
@@ -881,11 +1034,13 @@ $("#chapter-list").addEventListener("contextmenu", (e) => {
   if (!btn) return;
   e.preventDefault();
   const i = [...$("#chapter-list").children].indexOf(btn.parentElement);
-  const read = chapterRead(S.book, i);
+  const read = chapterRead(S.book, i), before = [...Array(i).keys()], beforeRead = before.every((k) => chapterRead(S.book, k));
+  const started = S.book.chapters.filter((c) => chapterDone(S.book, c.i) > 0).map((c) => c.i);
   openMenu([
-    { icon: read ? "x" : "check", label: read ? "Mark as not listened" : "Mark as listened", run: () => markRead([i], !read) },
-    chapterDone(S.book, i) > 0 || (i === S.ch && audio.currentTime > 1) ? { icon: "reset", label: "Reset progress", run: () => resetChapter(i) } : null,
-    i > 0 ? { icon: "checks", label: "Mark everything before as listened", run: () => markRead([...Array(i).keys()], true) } : null,
+    { icon: read ? "x" : "check", label: read ? "Mark as not listened" : "Mark as listened", run: () => (read ? unlisten([i]) : markRead([i], true)) },
+    !read && chapterDone(S.book, i) > 0 || (i === S.ch && audio.currentTime > 1) ? { icon: "reset", label: "Reset this chapter", run: () => unlisten([i]) } : null,
+    i > 0 ? { icon: "checks", label: beforeRead ? "Mark all before as not listened" : "Mark all before as listened", run: () => (beforeRead ? unlisten(before) : markRead(before, true)) } : null,
+    started.length > 1 ? { icon: "reset", label: "Reset the whole book", run: () => unlisten(started) } : null,
     { icon: "play", label: "Play from the start", run: () => loadChapter(i, 0, true) },
   ], e.clientX, e.clientY, { returnFocus: btn });
 });
@@ -979,7 +1134,7 @@ function autoTranslate() {
   openTranslate(sel.text, sel.rect);
 }
 
-function langName(code) { return (S.langs || {})[code] || code; }
+function langName(code) { return (S.translateLangs || {})[code] || (S.langs || {})[code] || code; }
 
 async function runTranslate() {
   const bodyEl = $("#tr-body");
@@ -1117,7 +1272,10 @@ function playFrom(span) {
   audio.play().catch(() => {});
 }
 async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); toast("Copied"); } catch { toast("Couldn't copy", "error"); }
+  try {
+    await navigator.clipboard.writeText(t);
+    toast("Copied");
+  } catch { toast("Couldn't copy", "error"); }
 }
 const searchText = (t) => api("/search", { method: "POST", body: { text: t } }).catch((er) => toast(er.message, "error"));
 
@@ -1205,12 +1363,21 @@ function paintHighlights() {
   CSS.highlights.set("mark", new Highlight(...plain));
   CSS.highlights.set("mark-note", new Highlight(...noted));
 }
-async function saveHighlights() {
+function showItems() {
   paintHighlights();
-  if (!$("#pane-notes").hidden) renderNotes();
+  if (!$("#pane-notes").hidden && !editing) renderNotes(); // never redraw under someone typing
+  showBookmark();
+}
+// Save one change to the notes or bookmarks. The answer is the whole list.
+let itemSeq = 0;
+async function saveItems(kind, change) {
+  showItems();
+  const id = S.book.id, seq = ++itemSeq;
   try {
-    const r = await api(`/books/${S.book.id}/highlights`, { method: "POST", body: { highlights: S.book.highlights } });
-    S.book.highlights = r.highlights;
+    const r = await api(`/books/${id}/${kind}`, { method: "POST", body: change });
+    if (S.book?.id !== id || seq !== itemSeq) return; // a newer change is on its way: its answer counts
+    S.book[kind] = r[kind];
+    showItems();
   } catch (e) { toast(e.message, "error"); }
 }
 function addHighlight(range) {
@@ -1220,7 +1387,7 @@ function addHighlight(range) {
     text: range.toString().replace(/\s+/g, " ").trim().slice(0, 2000), note: "", at: Date.now() / 1000 };
   S.book.highlights = [...(S.book.highlights || []), h];
   getSelection().removeAllRanges();
-  saveHighlights();
+  saveItems("highlights", { set: [h] });
   return h;
 }
 function highlightAt(x, y) {
@@ -1231,25 +1398,51 @@ function highlightAt(x, y) {
   const le = (u, v) => u[0] < v[0] || (u[0] === v[0] && u[1] <= v[1]);
   return (S.book?.highlights || []).find((h) => h.ch === S.ch && le(h.a, p) && le(p, h.b)) || null;
 }
-function removeHighlight(h) {
-  S.book.highlights = S.book.highlights.filter((x) => x.id !== h.id);
-  saveHighlights();
+let markToast = null; // one message at a time, however often the button is pressed
+function tell(msg, label, run) {
+  markToast?.remove();
+  markToast = toast(msg, "info", 5000, label ? { label, run, other: null } : null);
 }
-function editNote(h) {
-  const d = $("#note");
-  $("#note-quote").textContent = h.text;
-  $("#note-text").value = h.note || "";
-  $("#note-delete").hidden = !h.note;
-  d.returnValue = "";
-  d.showModal();
-  d.addEventListener("close", () => {
-    const cur = S.book.highlights.find((x) => x.id === h.id) || h; // saving may have replaced the objects meanwhile
-    if (d.returnValue === "save") cur.note = $("#note-text").value.trim().slice(0, 5000);
-    else if (d.returnValue === "delete") cur.note = "";
-    else return reader.focus({ preventScroll: true });
-    saveHighlights();
-    reader.focus({ preventScroll: true });
-  }, { once: true });
+function removeItem(kind, item) {
+  const id = S.book.id;
+  S.book[kind] = S.book[kind].filter((x) => x.id !== item.id);
+  saveItems(kind, { remove: [item.id] });
+  tell(kind === "bookmarks" ? "Bookmark removed" : "Highlight removed", "Undo", () => {
+    if (S.book?.id !== id) return;
+    S.book[kind] = [...S.book[kind], item];
+    saveItems(kind, { set: [item] });
+  });
+}
+const removeHighlight = (h) => removeItem("highlights", h);
+// Notes are written in the Notes list itself and save while you type.
+let editing = null; // { kind, id } of the note being written
+function editNote(h, kind = "highlights") {
+  editing = { kind, id: h.id };
+  showTab("notes");
+  const box = $("#notes-list textarea");
+  box?.focus();
+  box?.setSelectionRange(box.value.length, box.value.length);
+  box?.closest("li").scrollIntoView({ block: "nearest" });
+}
+function noteBox(it, kind) {
+  let timer = 0;
+  const save = () => {
+    clearTimeout(timer);
+    const cur = S.book?.[kind].find((x) => x.id === it.id), note = box.value.trim().slice(0, 5000);
+    if (!cur || (cur.note || "") === note) return;
+    cur.note = note;
+    saveItems(kind, { set: [cur] });
+  };
+  const box = el("textarea", { class: "note-box", rows: 2, maxlength: 5000, placeholder: "Write a note", "aria-label": "Note",
+    oninput: () => { clearTimeout(timer); timer = setTimeout(save, 600); },
+    onblur: () => { save(); editing = null; if (!$("#pane-notes").hidden) renderNotes(); },
+    onkeydown: (e) => { // Esc or Ctrl+Enter finishes; Enter is a new line
+      if (e.key !== "Escape" && !(e.key === "Enter" && e.ctrlKey)) return;
+      e.preventDefault(); e.stopPropagation();
+      reader.focus({ preventScroll: true });
+    } });
+  box.value = it.note || "";
+  return box;
 }
 
 reader.addEventListener("mouseup", (e) => {
@@ -1280,8 +1473,8 @@ matchMedia("(max-width: 860px)").addEventListener("change", () => {
 reader.addEventListener("pointerdown", (e) => { if (e.offsetX > reader.clientWidth) stopFollowing(); }); // scrollbar
 
 
-// ---------- side panel: chapters, notes, bookmarks, search ----------
-const TABS = ["chapters", "notes", "bookmarks", "search"];
+// ---------- side panel: chapters, notes (with bookmarks), search ----------
+const TABS = ["chapters", "notes", "search"];
 function showTab(name, focus = false, open = true) {
   for (const t of TABS) {
     const on = t === name, tab = $("#tab-" + t);
@@ -1290,7 +1483,6 @@ function showTab(name, focus = false, open = true) {
     $("#pane-" + t).hidden = !on;
   }
   if (name === "notes") renderNotes();
-  if (name === "bookmarks") renderBookmarks();
   if (open && !chaptersOpen()) setChaptersOpen(true);
   if (focus) (name === "search" ? $("#search-input") : $("#tab-" + name)).focus();
 }
@@ -1312,47 +1504,45 @@ async function goTo(ch, t) {
   resumeFollowing();
   if (isNarrow()) setChaptersOpen(false);
 }
-function sideItem(head, body, onGo, onDelete, extra) {
+function sideItem(head, body, onGo, { mark = null, note = "", box = null, onNote = null, onDelete = null } = {}) {
+  const small = (label, i, run) => el("button", { class: "btn icon ghost side-x", "aria-label": label, title: label, onclick: run }, icon(i));
   return el("li", {},
-    el("button", { class: "side-go", onclick: onGo }, el("span", { class: "side-head" }, head), body ? el("span", { class: "side-body" }, body) : null, extra || null),
-    onDelete ? el("button", { class: "btn icon ghost side-x", "aria-label": "Delete", title: "Delete", onclick: onDelete }, icon("x")) : null);
+    el("button", { class: "side-go", onclick: onGo }, el("span", { class: "side-head" }, mark ? icon(mark) : null, head),
+      body ? el("span", { class: "side-body" }, body) : null),
+    onNote && !note && !box ? small("Add note", "note", onNote) : null,
+    onDelete ? small("Remove", "x", onDelete) : null,
+    box || (note ? el("button", { class: "side-note", "aria-label": "Edit note: " + note, onclick: onNote }, note) : null));
 }
 function emptyItem(text) { return el("li", { class: "side-empty" }, text); }
 
+// Bookmarks, highlights and their notes in one list, in the order of the book.
 function renderNotes() {
-  const list = $("#notes-list");
-  const hs = [...(S.book?.highlights || [])].sort((x, y) => x.ch - y.ch || x.a[0] - y.a[0] || x.a[1] - y.a[1]);
-  if (!hs.length) return list.replaceChildren(emptyItem("No highlights yet. Select text and choose Highlight or Add note."));
-  list.replaceChildren(...hs.map((h) => sideItem(
-    `${chapterName(h.ch)}${h.s != null ? " · " + fmt(h.s) : ""}`, `“${h.text}”`,
-    () => goTo(h.ch, h.s ?? 0), () => removeHighlight(h),
-    h.note ? el("span", { class: "side-note" }, h.note) : null)));
+  const all = [...(S.book?.highlights || []).map((it) => ({ kind: "highlights", it, t: it.s ?? 0 })),
+    ...(S.book?.bookmarks || []).map((it) => ({ kind: "bookmarks", it, t: it.t }))].sort((x, y) => x.it.ch - y.it.ch || x.t - y.t);
+  $("#notes-list").replaceChildren(...(all.length ? all.map(({ kind, it, t }) => sideItem(`${chapterName(it.ch)} · ${fmt(t)}`, it.text, () => goTo(it.ch, t),
+    { mark: kind === "bookmarks" ? "bookmark" : "marker", note: it.note, box: editing?.id === it.id ? noteBox(it, kind) : null, onNote: () => editNote(it, kind), onDelete: () => removeItem(kind, it) }))
+    : [emptyItem("Nothing saved yet. Press B to bookmark your spot, or select text to highlight it.")]));
 }
-function renderBookmarks() {
-  const list = $("#bookmarks-list");
-  const bs = [...(S.book?.bookmarks || [])].sort((x, y) => x.ch - y.ch || x.t - y.t);
-  if (!bs.length) return list.replaceChildren(emptyItem("No bookmarks yet. Press B, or the bookmark button at the top, to keep your spot."));
-  list.replaceChildren(...bs.map((b) => sideItem(`${chapterName(b.ch)} · ${fmt(b.t)}`, b.text, () => goTo(b.ch, b.t), () => removeBookmark(b))));
+
+// The bookmark of this spot: on the line being read, or within 5 seconds of it.
+const bookmarkHere = () => (S.book?.bookmarks || []).find((b) => b.ch === S.ch
+  && (Math.abs(b.t - audio.currentTime) < 5 || (S.now >= 0 && cueAt(b.t) === S.now)));
+function showBookmark() {
+  const on = String(!!bookmarkHere()), btn = $("#add-bookmark");
+  if (btn.getAttribute("aria-pressed") === on) return;
+  btn.setAttribute("aria-pressed", on);
+  btn.dataset.tip = on === "true" ? "Remove bookmark (B)" : "Bookmark (B)";
 }
-async function saveBookmarks() {
-  try {
-    const r = await api(`/books/${S.book.id}/bookmarks`, { method: "POST", body: { bookmarks: S.book.bookmarks } });
-    S.book.bookmarks = r.bookmarks;
-  } catch (e) { toast(e.message, "error"); }
-  if (!$("#pane-bookmarks").hidden) renderBookmarks();
-}
-function addBookmark() {
-  if (!S.book || !audio.src) return;
-  const b = { id: Date.now().toString(36), ch: S.ch, t: audio.currentTime || 0, text: S.spans[S.now]?.textContent || "", at: Date.now() / 1000 };
+function toggleBookmark() {
+  if (!S.book || !audio.getAttribute("src")) return;
+  const here = bookmarkHere();
+  if (here) return removeItem("bookmarks", here);
+  const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ch: S.ch, t: audio.currentTime || 0, text: S.spans[S.now]?.textContent || "", note: "", at: Date.now() / 1000 };
   S.book.bookmarks = [...(S.book.bookmarks || []), b];
-  saveBookmarks();
-  toast(`Bookmarked ${chapterName(S.ch)} at ${fmt(b.t)}`);
+  saveItems("bookmarks", { set: [b] });
+  tell(`Bookmarked at ${fmt(b.t)}`, "Add note", () => editNote(b, "bookmarks"));
 }
-function removeBookmark(b) {
-  S.book.bookmarks = S.book.bookmarks.filter((x) => x.id !== b.id);
-  saveBookmarks();
-}
-$("#add-bookmark").addEventListener("click", addBookmark);
+$("#add-bookmark").addEventListener("click", toggleBookmark);
 
 // Search reads the saved text of every chapter; results only list and jump, the reading text is left alone.
 let searchSeq = 0;
@@ -1360,22 +1550,46 @@ async function runSearch() {
   const q = $("#search-input").value.trim();
   const list = $("#search-list");
   const seq = ++searchSeq;
-  if (q.length < 2) return list.replaceChildren(q ? emptyItem("Type at least 2 letters.") : null);
+  if (q.length < 2) return list.replaceChildren(...(q ? [emptyItem("Type at least 2 letters.")] : []));
+  list.replaceChildren(el("li", { class: "side-empty", role: "status" }, "Searching…"));
   try {
     const r = await api(`/books/${S.book.id}/search?q=${encodeURIComponent(q)}`);
     if (seq !== searchSeq) return;
     if (!r.results.length) return list.replaceChildren(emptyItem(`Nothing found for “${q}”.`));
     const low = q.toLowerCase();
-    list.replaceChildren(...r.results.map((x) => {
+    const times = (n, one) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
+    const count = `Found ${times(r.total, "time")} in ${times(r.chapters, "chapter")}` + (r.results.length === 300 ? ", first 300 shown" : "");
+    list.replaceChildren(el("li", { class: "side-count", role: "status" }, count), ...r.results.map((x) => {
       const at = x.t.toLowerCase().indexOf(low);
       const body = at < 0 ? x.t : [x.t.slice(0, at), el("mark", {}, x.t.slice(at, at + q.length)), x.t.slice(at + q.length)];
       return sideItem(`${chapterName(x.ch)} · ${fmt(x.s)}`, body, () => goTo(x.ch, x.s));
-    }), r.more ? emptyItem("Showing the first 300 matches.") : null);
-  } catch (e) { list.replaceChildren(emptyItem(e.message)); }
+    }));
+  } catch (e) { if (seq === searchSeq) list.replaceChildren(emptyItem(e.message)); }
 }
 $("#search-form").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
 $("#search-input").addEventListener("input", () => { clearTimeout(runSearch.t); runSearch.t = setTimeout(runSearch, 300); });
 $("#search-input").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); e.target.value = ""; runSearch(); reader.focus(); } });
+
+// ---------- width of the side panel ----------
+const SIDE = { min: 220, max: 600, normal: 280 };
+function setSide(px, save = true) {
+  const w = Math.round(Math.max(SIDE.min, Math.min(SIDE.max, innerWidth * 0.5, px)));
+  document.documentElement.style.setProperty("--side", w + "px");
+  $("#resizer").setAttribute("aria-valuenow", w);
+  if (save) localStorage.setItem("side", w);
+}
+setSide(+localStorage.getItem("side") || SIDE.normal, false);
+const grip = $("#resizer");
+grip.addEventListener("pointerdown", (e) => { e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add("on"); });
+grip.addEventListener("pointermove", (e) => { if (grip.hasPointerCapture(e.pointerId)) setSide(e.clientX - $("#chapters").getBoundingClientRect().left, false); });
+grip.addEventListener("lostpointercapture", () => { grip.classList.remove("on"); setSide($("#chapters").offsetWidth); });
+grip.addEventListener("dblclick", () => setSide(SIDE.normal));
+grip.addEventListener("keydown", (e) => {
+  const d = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+  if (!d) return;
+  e.preventDefault(); e.stopPropagation();
+  setSide($("#chapters").offsetWidth + d);
+});
 
 // ---------- sleep timer ----------
 const sleep = { until: 0, chapter: false, fading: false, base: 1 };
@@ -1383,6 +1597,7 @@ function setSleep(min, chapter = false) {
   sleep.until = min ? Date.now() + min * 60000 : 0;
   sleep.chapter = chapter;
   sleep.fading = false;
+  applyVolume(); // changed during the fade-out: back to the user's level
   showSleep();
   toast(chapter ? "Stopping at the end of this chapter" : min ? `Stopping in ${min} minutes` : "Sleep timer off");
 }
@@ -1392,8 +1607,12 @@ function showSleep() {
   $("#sleep").classList.toggle("on", !!(sleep.until || sleep.chapter));
 }
 function checkSleep() {
-  if (!sleep.until || audio.paused) return;
+  if (!sleep.until) return;
   const left = sleep.until - Date.now();
+  if (audio.paused) { // ran out while nothing played: it must not stop the next listen
+    if (left <= 0) { sleep.until = 0; sleep.fading = false; applyVolume(); }
+    return showSleep();
+  }
   if (left <= 10000 && left > 0) { // fade out over the last 10 seconds
     if (!sleep.fading) { sleep.fading = true; sleep.base = audio.volume; }
     audio.volume = sleep.base * (left / 10000);
@@ -1434,9 +1653,12 @@ function paraSentences(p) {
   for (const s of spans) { starts.push(text.length); text += s.textContent + " "; }
   const cueAt = (c) => { let k = 0; while (k + 1 < starts.length && starts[k + 1] <= c) k++; return +spans[k].dataset.i; };
   const out = [];
+  let start = 0;
   for (const x of new Intl.Segmenter(undefined, { granularity: "sentence" }).segment(text)) {
-    const t = x.segment.trim();
-    if (t) out.push({ t, from: cueAt(x.index), to: cueAt(x.index + x.segment.trimEnd().length - 1) });
+    const end = x.index + x.segment.length, t = text.slice(start, end).trim();
+    if (/(^|\s)(\p{Lu}|Mr|Mrs|Ms|Dr|St|Prof|vs|etc)\.$/u.test(t) && end < text.length) continue; // "W. K. Marriott" is one name, not two sentences
+    if (t) out.push({ t, from: cueAt(start), to: cueAt(start + text.slice(start, end).trimEnd().length - 1) });
+    start = end;
   }
   return out;
 }
@@ -1454,7 +1676,7 @@ async function translateChapter() {
   const paras = [...reader.querySelectorAll("p:not(.tr-para)")].filter((p) => p.querySelector(".cue")).slice(0, 400);
   const cache = trCache.get(key) || new Map();
   trCache.set(key, cache);
-  const stop = () => !S.trChapter || S.ch !== ch; // turned off or moved on
+  const stop = () => !S.trChapter || S.ch !== ch || !key.startsWith(S.book?.id + ":"); // turned off or moved on
   $("#tr-chapter").classList.add("busy");
   try {
     let i = 0;
@@ -1601,7 +1823,7 @@ $("#path-form").addEventListener("submit", async (e) => {
   if (await addPath(v)) { $("#path-input").value = ""; $("#path-form").hidden = true; }
 });
 
-$("#open-settings").addEventListener("click", () => {
+function openSettings() {
   const sel = $("#lang");
   sel.replaceChildren(...Object.entries(S.langs || {}).map(([k, v]) => el("option", { value: k, selected: k === S.settings.lang }, v)));
   const targets = Object.entries(S.translateLangs || {});
@@ -1611,6 +1833,7 @@ $("#open-settings").addEventListener("click", () => {
   $("#translate-on").checked = !!S.settings.translate;
   $("#auto-translate").checked = !!S.settings.auto_translate;
   $("#autoplay").checked = S.settings.autoplay !== false;
+  $("#boost").checked = !!S.settings.boost;
   $("#pauses").value = pauseMode();
   $("#pause-speed").value = S.settings.pause_speed || 2.14;
   $("#pause-speed").style.setProperty("--p", (((S.settings.pause_speed || 2.14) - 1.25) / (5 - 1.25)) * 100 + "%");
@@ -1625,15 +1848,18 @@ $("#open-settings").addEventListener("click", () => {
   for (const r of document.querySelectorAll('input[name="theme"]')) r.checked = r.value === (S.settings.theme || "warm");
   for (const r of document.querySelectorAll('input[name="font"]')) r.checked = r.value === (S.settings.font || "serif");
   $("#problems").textContent = S.problems ? `${S.problems} problem${S.problems === 1 ? "" : "s"} logged since Readalong started.` : "No problems logged since Readalong started.";
+  $("#settings").classList.toggle("side", !$("#player").hidden); // next to the open book, so changes show in it
   $("#settings").showModal();
-});
+  $("#settings").scrollTop = 0;
+}
+for (const id of ["#open-settings", "#player-settings"]) $(id).addEventListener("click", openSettings);
 // Shortcuts stack over Settings as a second modal, so closing them leaves Settings open.
 $("#open-keys").addEventListener("click", () => {
   $("#settings").close();
   $("#keys").showModal();
   $("#keys").addEventListener("close", () => { $("#settings").showModal(); $("#open-keys").focus(); }, { once: true });
 });
-const saveSetting = (body) => api("/settings", { method: "POST", body }).then((s) => { S.settings = s; }).catch((er) => toast(er.message, "error"));
+const saveSetting = (body) => api("/settings", { method: "POST", body }).then(() => Object.assign(S.settings, body)).catch((er) => toast(er.message, "error"));
 $("#translate-on").addEventListener("change", (e) => saveSetting({ translate: e.target.checked }));
 // appearance changes apply at once; the server keeps them
 const saveLook = (body) => { Object.assign(S.settings, body); applyTextSize(); saveSetting(body).then(applyTextSize); };
@@ -1653,6 +1879,12 @@ for (const [id, key] of [["#line-height", "line_height"], ["#para-space", "para_
 }
 $("#reset-look").addEventListener("click", () => saveLook({ text_size: 20, line_height: 1.7, para_space: 1.15, width: 34, justify: false, hyphens: false, font: "serif", focus: true }));
 $("#auto-translate").addEventListener("change", (e) => saveSetting({ auto_translate: e.target.checked }));
+$("#boost").addEventListener("change", (e) => {
+  S.settings.boost = e.target.checked;
+  S.settings.volume = volumeNow(); // turning it off brings a boosted volume back to 100
+  applyVolume();
+  saveSetting({ boost: S.settings.boost, volume: S.settings.volume });
+});
 $("#autoplay").addEventListener("change", (e) => saveSetting({ autoplay: e.target.checked }));
 $("#pauses").addEventListener("change", (e) => { setPauseMode(e.target.value); $("#pause-speed-row").hidden = e.target.value !== "speed"; });
 $("#pause-speed").addEventListener("input", (e) => {
@@ -1685,7 +1917,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "?" && !e.target.matches("input[type=text], select, textarea")) { e.preventDefault(); $("#keys").showModal(); return; }
   const typing = e.target.matches("input[type=text], input[type=search], select, textarea");
   if (typing) { if (e.key === "Escape") $("#path-form").hidden = true; return; }
-  if ($("#player").hidden) return;
+  if ($("#player").hidden) { // the library: only play and pause, when a book is still open
+    if (S.book && e.key === " " && !e.target.closest("button")) { e.preventDefault(); togglePlay(); }
+    return;
+  }
   switch (e.key) {
     case " ": e.preventDefault(); togglePlay(); break; // always play/pause, never re-press a focused button
     case "ArrowLeft": if (e.target.type === "range") return; e.preventDefault(); e.shiftKey ? loadChapter(S.ch - 1, 0, !audio.paused) : skip(-5); break;
@@ -1695,11 +1930,11 @@ document.addEventListener("keydown", (e) => {
     case "-": setTextSize(S.settings.text_size - 2); break;
     case "+": case "=": setTextSize(S.settings.text_size + 2); break;
     case "f": case "F": resumeFollowing(); break;
-    case "ArrowUp": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) + 0.05); break;
-    case "ArrowDown": if (e.target.type === "range") return; e.preventDefault(); setVolume((S.settings.volume ?? 1) - 0.05); break;
+    case "ArrowUp": if (e.target.type === "range") return; e.preventDefault(); stepVolume(1); break;
+    case "ArrowDown": if (e.target.type === "range") return; e.preventDefault(); stepVolume(-1); break;
     case "m": case "M": toggleMute(); break;
     case "t": case "T": translateSelectionOrLine(); break;
-    case "b": case "B": addBookmark(); break;
+    case "b": case "B": toggleBookmark(); break;
     case ",": case ".": { // previous / next line: the keyboard way to "click a line"
       if (!S.cues.length) return;
       const n = Math.max(0, Math.min(S.cues.length - 1, (S.now < 0 ? 0 : S.now) + (e.key === "." ? 1 : -1)));
@@ -1711,6 +1946,7 @@ document.addEventListener("keydown", (e) => {
     case "h": case "H": case "n": case "N": {
       const sel = readerSelection();
       if (!sel) return;
+      e.preventDefault(); // or the letter lands in the note
       const h = addHighlight(getSelection().getRangeAt(0).cloneRange());
       if (h && e.key.toLowerCase() === "n") editNote(h);
       break;
@@ -1724,6 +1960,38 @@ document.addEventListener("keydown", (e) => {
     default: return;
   }
 });
+
+// ---------- tooltips ----------
+// One small label of our own instead of the browser's. Titles are taken over the first time they are pointed at.
+const tip = $("#tip");
+let tipTimer = 0, tipFor = null, tipGone = 0;
+function hideTip() {
+  clearTimeout(tipTimer);
+  if (tipFor && tip.matches(":popover-open")) { tip.hidePopover(); tipGone = Date.now(); }
+  tipFor = null;
+}
+function showTip(n) {
+  if (!n.isConnected || !ctx.hidden) return;
+  const [, text, key] = n.dataset.tip.match(/^(.*?)(?:\s*\(([^()]+)\))?$/s);
+  tip.replaceChildren(text, ...(key ? [el("kbd", {}, key)] : []));
+  tip.showPopover(); // on the top layer, so it also shows over dialogs
+  const r = n.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + "px";
+  tip.style.top = (r.bottom + h + 12 > innerHeight ? r.top - h - 6 : r.bottom + 6) + "px";
+}
+function wantTip(target, wait) {
+  const n = target.closest?.("[title], [data-tip]") || null;
+  if (n?.hasAttribute("title")) { n.dataset.tip = n.title; n.removeAttribute("title"); }
+  if (n === tipFor) return;
+  hideTip();
+  if (!n?.dataset.tip) return;
+  tipFor = n;
+  tipTimer = setTimeout(showTip, Date.now() - tipGone < 300 ? 0 : wait, n); // moving along a row shows the next one at once
+}
+document.addEventListener("pointerover", (e) => { if (e.pointerType === "mouse") wantTip(e.target, 450); });
+document.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) wantTip(e.target, 450); else hideTip(); });
+for (const ev of ["pointerdown", "keydown", "wheel", "focusout"]) document.addEventListener(ev, hideTip, { capture: true, passive: true });
+document.documentElement.addEventListener("pointerleave", hideTip);
 
 // Drag and drop: the desktop app reports real folder paths through window.onNativeDrop.
 let dragDepth = 0;
@@ -1745,11 +2013,10 @@ window.onNativeDrop = async ({ added, errors }) => {
 };
 
 window.addEventListener("beforeunload", () => savePosition(true));
-document.addEventListener("visibilitychange", () => { if (!document.hidden) pollSoon(); });
 
 // ---------- start ----------
 loadLibrary().then(poll).catch((e) => {
   const msg = $("#lib-loading");
-  msg.textContent = "Couldn't open your library: " + e.message + ". Close Readalong and open it again; if it keeps happening, Settings > Problems has the log.";
+  msg.textContent = "Couldn't open your library: " + e.message + (". Close Readalong and open it again; if it keeps happening, Settings > Problems has the log.");
   msg.setAttribute("role", "alert");
 });
