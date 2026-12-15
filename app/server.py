@@ -140,7 +140,14 @@ def save_state():
         json.dump(state, fh, indent=1)
         fh.flush()
         os.fsync(fh.fileno())  # on disk before the swap, so a power cut can't leave an empty file
-    tmp.replace(STATE_FILE)
+    for left in range(20, -1, -1):
+        try:
+            tmp.replace(STATE_FILE)
+            return
+        except PermissionError:  # antivirus or a backup program is reading the file: it lets go within moments
+            if not left:
+                raise
+            time.sleep(0.05)
 
 
 state = load_state()
