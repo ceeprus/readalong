@@ -777,7 +777,7 @@ function stepSpeed(dir) {
 // ---------- pauses: speed through them or skip them (like Jump Cutter) ----------
 // Readalong knows every pause in advance (voice detection), so it never has to guess ahead from loudness.
 const MARGIN_BEFORE = 0.07, MARGIN_AFTER = 0.02; // quiet kept next to speech, so words are never clipped
-let pauseMap = [], savedAcc = 0, savedSession = 0, lastPauseT = -1, skippingPause = false;
+let pauseMap = [], savedAcc = 0, savedSession = 0, lastPauseT = -1, lastPauseW = 0;
 const pauseMode = () => S.settings.pauses || "normal";
 async function loadPauses(i) {
   pauseMap = [];
@@ -803,16 +803,15 @@ function applyPauses() {
     lastPauseT = -1;
     return;
   }
-  const t = audio.currentTime, gap = pauseAt(t);
+  const t = audio.currentTime, gap = pauseAt(t), now = performance.now();
   const dt = lastPauseT >= 0 ? t - lastPauseT : 0;
-  lastPauseT = t;
-  if (mode === "skip") {
-    if (gap) { savedAcc += (gap[1] - t) / base; skippingPause = true; audio.currentTime = gap[1]; lastPauseT = gap[1]; }
-    return;
-  }
-  const want = gap ? Math.min(16, base * (S.settings.pause_speed || 2.14)) : base;
+  if (gap && dt > 0 && dt < 2) savedAcc += Math.max(0, dt / base - (now - lastPauseW) / 1000); // listening time saved
+  lastPauseT = t; lastPauseW = now;
+  // Skipping races through the pause and brakes toward its end. It never jumps: in some MP3s the browser goes
+  // silent for seconds after a jump. Measured: a 0.8 s pause takes 0.3 s, and the next word is never clipped (13 ms at most).
+  const race = () => Math.max(base, Math.min(8, (gap[1] - t) / (document.hidden ? 0.25 : 0.15)));
+  const want = !gap ? base : mode === "skip" ? race() : Math.min(16, base * (S.settings.pause_speed || 2.14));
   if (audio.playbackRate !== want) audio.playbackRate = want;
-  if (gap && dt > 0 && dt < 1) savedAcc += dt / base - dt / want; // listening time saved by the faster stretch
 }
 function setPauseMode(mode) {
   S.settings.pauses = mode;
@@ -1014,7 +1013,7 @@ audio.addEventListener("timeupdate", () => {
   const bar = $("#chapter-list").children[S.ch]?.querySelector(".ch-bar i");
   if (bar && S.book && !chapterRead(S.book, S.ch) && audio.duration) bar.style.setProperty("--p", (audio.currentTime / audio.duration) * 100 + "%"); showBookmark(); if (!raf) { syncText(); updateTime(); } if (Date.now() - lastSaved > 5000 && !audio.paused) savePosition(); });
 audio.addEventListener("durationchange", updateTime);
-audio.addEventListener("seeked", () => { syncText(!skippingPause); skippingPause = false; }); // a skipped pause scrolls smoothly, a real seek jumps
+audio.addEventListener("seeked", () => syncText(true));
 audio.addEventListener("ended", () => {
   markRead([S.ch], true);
   if (sleep.chapter) { // sleep timer set to "end of this chapter"

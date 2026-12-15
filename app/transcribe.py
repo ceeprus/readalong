@@ -37,8 +37,8 @@ def has_gpu():
 def model_is_downloaded(name=DEFAULT_MODEL):
     from faster_whisper.utils import download_model
     try:
-        download_model(name, local_files_only=True)
-        return True
+        # an interrupted download leaves the folder with only the small files in it
+        return (Path(download_model(name, local_files_only=True)) / "model.bin").exists()
     except Exception:
         return False
 
