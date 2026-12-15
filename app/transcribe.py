@@ -46,9 +46,10 @@ def model_is_downloaded(name=DEFAULT_MODEL):
 def load_model(name=DEFAULT_MODEL, cpu=False):
     add_cuda_dlls()
     from faster_whisper import WhisperModel
+    local = model_is_downloaded(name)  # once it is here, loading it must not go online
     if not cpu and has_gpu():
-        return WhisperModel(name, device="cuda", compute_type="float16"), "GPU"
-    return WhisperModel(name, device="cpu", compute_type="int8"), "CPU"
+        return WhisperModel(name, device="cuda", compute_type="float16", local_files_only=local), "GPU"
+    return WhisperModel(name, device="cpu", compute_type="int8", local_files_only=local), "CPU"
 
 
 def srt_time(seconds):
@@ -227,6 +228,44 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
     tmp.replace(out)
     report(1.0)
     return info.duration
+
+
+def align(model, samples, cues, lang):
+    """When each word is spoken: for every line, the start time of each of its words (split at spaces).
+
+    The text is taken as it is, so this also works for books made earlier and lines corrected by hand.
+    """
+    from faster_whisper.audio import pad_or_trim
+    from faster_whisper.tokenizer import Tokenizer
+    tok = Tokenizer(model.hf_tokenizer, model.model.is_multilingual, task="transcribe", language=lang)
+    out, i = [], 0
+    while i < len(cues):
+        j = i + 1  # as many whole lines as fit in one 30 s window; a short one at a time would lose context
+        t0 = max(0.0, cues[i][0] - 0.3)
+        while j < len(cues) and cues[j][1] - t0 < 28:
+            j += 1
+        part = samples[int(t0 * SR):int(min(cues[j - 1][1] + 0.3, t0 + 30) * SR)]
+        feats = model.feature_extractor(part)
+        frames = feats.shape[-1]
+        enc = model.encode(pad_or_trim(feats))
+        tokens = tok.encode(" " + " ".join(c[2] for c in cues[i:j]))
+        found = model.find_alignment(tok, [tokens], enc, frames)[0] if len(tokens) < 440 else []
+        # the model's pieces do not always end where a word ends: match them up by counting letters
+        at, starts = 0, []
+        for w in found:
+            for ch in w["word"]:
+                if not ch.isspace():
+                    starts.append(round(t0 + float(w["start"]), 2))
+                    at += 1
+        pos = 0
+        for s, e, text in cues[i:j]:
+            row = []
+            for word in text.split():
+                row.append(min(max(starts[pos], s), e) if pos < len(starts) else None)
+                pos += len(word)
+            out.append(row if None not in row else [])  # no timing for this line: it lights up as a whole
+        i = j
+    return out
 
 
 _TIME = r"(\d+):(\d+):(\d+)[,.](\d+)"

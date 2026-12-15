@@ -224,11 +224,11 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 /* Focus: three steps of brightness, so only a few words ask for attention at a time.
    The line being read is brightest, what comes next is darker, and what was read is darkest.
    Scrolling away to read back (the "Back to current line" button shows) lifts the darkest step again. */
-.reader p.tr-para { --ink: var(--tr); --later-mix: 62%; }
-[data-theme="light"] .reader { --later-mix: 56%; }
-[data-theme="light"] .reader p.tr-para { --later-mix: 72%; }
+.reader p.tr-para { --ink: var(--tr); --next-mix: 70%; --later-mix: 56%; }
+[data-theme="light"] .reader { --next-mix: 68%; --later-mix: 54%; }
+[data-theme="light"] .reader p.tr-para { --next-mix: 80%; --later-mix: 70%; }
 .reader.focus-mode p {
-  --next: color-mix(in srgb, var(--ink, var(--text)) 68%, var(--bg)); --later: color-mix(in srgb, var(--ink, var(--text)) var(--later-mix, 48%), var(--bg)); --read-past: color-mix(in srgb, var(--ink, var(--text)) 25%, var(--bg));
+  --next: color-mix(in srgb, var(--ink, var(--text)) var(--next-mix, 57%), var(--bg)); --later: color-mix(in srgb, var(--ink, var(--text)) var(--later-mix, 44%), var(--bg)); --read-past: color-mix(in srgb, var(--ink, var(--text)) 25%, var(--bg));
 }
 .reader.focus-mode:has(p.active) p.active :is(.cue, .tr-sent):not(.now) { color: var(--next); }
 .reader.focus-mode:has(p.active) p:not(.active) :is(.cue, .tr-sent) { color: var(--later); }
@@ -240,12 +240,13 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 *, *::before, *::after { user-select: none; }
 .reader p, .reader p *, input, textarea, .tr-text, .tr-text *, .tr-body dd { user-select: text; }
 .reader p.tr-para, .reader p.tr-para * { user-select: none; } /* chapter translation sits apart from the book text */
+::highlight(word) { color: var(--accent); }
 ::highlight(mark) { background-color: var(--mark); }
 ::highlight(mark-note) { background-color: var(--mark-note); text-decoration: underline dotted var(--text-3); text-underline-offset: 4px; }
 .reader ::selection { background: var(--select); color: var(--now-ink); } /* warm, matching the palette, not the default blue */
-/* The spoken line is marked by brightness alone: everything around it is dimmer. With dimming off, the accent colour marks it. */
+/* The spoken line: brightest text on a soft neutral block. The accent is left for the one word being spoken. */
 .cue.now { color: var(--now-ink); }
-.reader:not(.focus-mode) :is(.cue, .tr-sent).now { color: var(--accent); }
+:is(.cue, .tr-sent).now { background: color-mix(in srgb, var(--text) 11%, transparent); border-radius: 3px; }
 @media (hover: hover) and (pointer: fine) {
   .cue:hover:not(.now) { background: var(--tint); }
 }

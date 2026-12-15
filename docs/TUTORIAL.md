@@ -55,7 +55,7 @@ Speed on an NVIDIA RTX card is about 2 minutes of audio per second. A 24-hour bo
 
 Click **Listen** (or **Resume** if you've listened before).
 
-- The line being read is highlighted, and the text scrolls so it stays in view. What comes next is darker and what was read is darkest, so your eye has one place to look. Scroll back and the read part brightens again.
+- The line being read is highlighted, the word being spoken is coloured (this needs an NVIDIA card and starts a few seconds after you open a chapter for the first time), and the text scrolls so it stays in view. What comes next is darker and what was read is darkest, so your eye has one place to look. Scroll back and the read part brightens again.
 - **Click any sentence** to jump to it.
 - If you scroll away to read ahead, following pauses. Click **Back to current line** or press `F` to return.
 - Click a chapter in the list on the left to switch. While some chapters still have no text, the ones that do show a check mark.

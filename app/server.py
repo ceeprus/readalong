@@ -91,7 +91,7 @@ def _default_state():
                          "theme": "warm", "auto_translate": False, "autoplay": True, "focus": True,
                          "font": "serif", "covers": True, "line_height": 1.7, "para_space": 1.15, "width": 34,
                          "justify": False, "hyphens": False, "auto_update": True, "tr_mode": "below",
-                         "pauses": "normal", "pause_speed": 2.14},
+                         "pauses": "normal", "pause_speed": 2.14, "words": True},
             "last_update_check": 0}
 
 
@@ -735,6 +735,76 @@ def get_pauses(bid, i):
     return {"pauses": pauses_for(chapter_file(bid, i))}
 
 
+# ---------- word timing (to light up each word as it is spoken) ----------
+WORDS_DIR = DATA / "words"
+
+
+class Aligner:
+    """Works out when each word is spoken, for text that already exists. About 8 s a chapter on the GPU."""
+
+    def __init__(self):
+        self.queue, self.thread, self.failed = [], None, set()
+
+    def ask(self, key, f, srt):
+        """False when it can't be done, else True: it is on its way."""
+        with lock:
+            if key in self.failed:
+                return False
+            if all(k != key for k, *_ in self.queue):
+                self.queue.append((key, f, srt))
+            if self.thread is None:
+                self.thread = threading.Thread(target=self.run, daemon=True)
+                self.thread.start()
+            return True
+
+    def run(self):
+        model = None
+        while True:
+            with lock:
+                if not self.queue:
+                    self.thread = None
+                    break
+                key, f, srt = self.queue[0]  # stays listed while it is worked on, so nobody asks twice
+            try:
+                while jobs.thread is not None:  # making text comes first
+                    time.sleep(1)
+                if model is None:
+                    if not tr.has_gpu() or not tr.model_is_downloaded():
+                        raise RuntimeError("needs an NVIDIA card and the speech model")
+                    model, _ = tr.load_model()
+                from faster_whisper.audio import decode_audio
+                samples = decode_audio(str(f), sampling_rate=tr.SR)
+                cues = tr.parse_srt(srt.read_text(encoding="utf-8", errors="replace"))
+                lang = state["settings"].get("lang") or model.detect_language(samples)[0]
+                words = tr.align(model, samples, cues, lang)
+                WORDS_DIR.mkdir(parents=True, exist_ok=True)
+                (WORDS_DIR / f"{key}.json").write_text(json.dumps(words), encoding="utf-8")
+            except Exception as e:  # the line still lights up as a whole
+                log(f"word timing for {f.name}: {e!r}", problem=False)
+                with lock:
+                    self.failed.add(key)
+            with lock:
+                self.queue.pop(0)
+        del model
+        gc.collect()  # gives the graphics memory back
+
+
+aligner = Aligner()
+
+
+@app.get("/api/books/<bid>/words/<i:int>")
+def get_words(bid, i):
+    f, srt = chapter_file(bid, i), subtitle_file(bid, i)
+    if not srt.exists():
+        return {"words": None}
+    a, b = f.stat(), srt.stat()
+    key = hashlib.sha1(f"{f}|{a.st_size}|{int(a.st_mtime)}|{b.st_size}|{b.st_mtime_ns}".encode()).hexdigest()[:20]
+    try:
+        return {"words": json.loads((WORDS_DIR / f"{key}.json").read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return {"words": None, "pending": aligner.ask(key, f, srt)}
+
+
 @app.post("/api/stats")
 def add_stats():
     """Seconds actually listened, added up per day."""
@@ -823,7 +893,7 @@ def clean_settings(data):
     for key, allowed in choices.items():
         if isinstance(data.get(key), str) and data[key] in allowed:
             out[key] = data[key]
-    for key in ("translate", "auto_translate", "autoplay", "focus", "covers", "justify", "hyphens", "auto_update", "muted", "boost"):
+    for key in ("translate", "auto_translate", "autoplay", "focus", "covers", "justify", "hyphens", "auto_update", "muted", "boost", "words"):
         if isinstance(data.get(key), bool):
             out[key] = data[key]
     for key, lo, hi in (("line_height", 1.2, 2.4), ("para_space", 0.4, 2.5), ("width", 24, 60), ("pause_speed", 1.25, 5.0), ("speed", 0.5, 3.0)):
@@ -952,7 +1022,7 @@ def install_update():
         if update.get("state") != "available":
             return  # nothing to install, or another thread is already on it
         update.update(state="waiting")
-    while jobs.thread is not None:  # never swap the engine under a running transcription
+    while jobs.thread is not None or aligner.thread is not None:  # never swap the engine under a running transcription
         time.sleep(1)
     update.update(state="installing")
     try:

@@ -187,7 +187,7 @@
     <h2 id="settings-title">Settings</h2>
     <!-- uses the reader's own classes, so it always looks exactly like the book text -->
     <div id="preview" class="reader preview" role="group" aria-label="Preview of the reading text">
-      <p class="active"><span class="cue past">The quick brown fox reads along.</span> <span class="cue now">This is the line being read, so it is lit.</span> <span class="cue">The rest of the paragraph stays bright until the narrator gets there.</span></p>
+      <p class="active"><span class="cue past">The quick brown fox reads along.</span> <span class="cue now">This is the line being read.</span> <span class="cue">The rest of the paragraph stays bright until the narrator gets there.</span></p>
       <p><span class="cue">The next paragraph shows the space between paragraphs. Extraordinarily long words, such as internationalization, show what hyphenation does.</span></p>
     </div>
     <div class="settings-grid">
@@ -208,6 +208,7 @@
           <div class="checks">
             <label class="check"><input type="checkbox" id="justify"> Justify text</label>
             <label class="check"><input type="checkbox" id="hyphens"> Hyphenate long words</label>
+            <label class="check"><input type="checkbox" id="words"> Follow each word</label>
             <label class="check"><input type="checkbox" id="focus"> Dim the paragraphs not being read</label>
           </div>
           <button class="btn small-btn" type="button" id="reset-look"><svg><use href="#i-reset"/></svg>Reset the look</button>

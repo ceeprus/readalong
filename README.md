@@ -4,7 +4,7 @@ Listen to an audiobook on Windows and read the words as they're spoken.
 
 ![The Prince playing, with the spoken line lit up in the text](docs/img/player.png)
 
-Give it a folder of audio files and it writes the text itself, using Whisper on your own PC. You don't need the ebook. The spoken line lights up as you listen, and clicking any line jumps there.
+Give it a folder of audio files and it writes the text itself, using Whisper on your own PC. You don't need the ebook. The spoken line and word light up as you listen, and clicking any line jumps there.
 
 You can highlight, bookmark and add notes, skip the pauses between sentences, or set a sleep timer. It remembers your place in every book.
 

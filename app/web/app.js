@@ -552,7 +552,7 @@ async function loadChapter(i, t = 0, play = true) {
 
 async function loadText(i) {
   const reader = $("#reader");
-  S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null;
+  S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null; S.words = null; markWord(null);
   $("#tr-pop").hidden = true; $("#ctx").hidden = true; // the text they pointed at is gone
   $("#follow").hidden = true;
   const bid = S.book.id;
@@ -590,6 +590,7 @@ async function loadText(i) {
   frag.append(p);
   reader.replaceChildren(frag);
   paintHighlights();
+  loadWords(i);
   if (S.trChapter) translateChapter();
   quietScroll(() => { reader.scrollTop = 0; });
   syncText(true);
@@ -613,10 +614,50 @@ function cueAt(t) {
   return ans;
 }
 
+// ---------- the word being spoken ----------
+// The server lines the text up with the audio once per chapter (a few seconds); until then only the line lights up.
+async function loadWords(i) {
+  if (S.settings.words === false) return;
+  const bid = S.book.id, gone = () => S.book?.id !== bid || S.ch !== i || S.settings.words === false;
+  for (let k = 0; k < 400 && !gone(); k++) {
+    let r;
+    try { r = await api(`/books/${bid}/words/${i}`); } catch { return; }
+    if (gone()) return;
+    if (r.words) {
+      S.words = r.words;
+      syncWord();
+      if (S.book.chapters[i + 1]?.has_text) api(`/books/${bid}/words/${i + 1}`).catch(() => {}); // ready for the next chapter
+      return;
+    }
+    if (!r.pending) return;
+    await new Promise((done) => setTimeout(done, 1500));
+  }
+}
+let wordAt = "";
+function markWord(range) {
+  if (!window.CSS?.highlights) return;
+  if (range) CSS.highlights.set("word", new Highlight(range)); else { CSS.highlights.delete("word"); wordAt = ""; }
+}
+function syncWord() {
+  const row = S.words?.[S.now], text = S.spans[S.now]?.firstChild;
+  if (!row?.length || !text) { if (wordAt) markWord(null); return; }
+  const t = audio.currentTime + 0.03;
+  let k = 0;
+  while (k + 1 < row.length && row[k + 1] <= t) k++;
+  const at = S.now + ":" + k;
+  if (at === wordAt) return;
+  const m = [...text.data.matchAll(/\S+/g)][k];
+  if (!m) return markWord(null);
+  const r = new Range();
+  r.setStart(text, m.index); r.setEnd(text, m.index + m[0].length);
+  markWord(r);
+  wordAt = at;
+}
+
 function syncText(jump = false) {
   if (!S.cues.length) return;
   const n = cueAt(audio.currentTime);
-  if (n === S.now && !jump) return;
+  if (n === S.now && !jump) return syncWord();
   const prev = S.now;
   S.now = n;
   // Only touch spans whose state changes; a seek re-marks the range in between.
@@ -634,6 +675,7 @@ function syncText(jump = false) {
     para?.classList.add("active");
     S.para = para;
   }
+  syncWord();
   syncTranslation();
   if (S.follow) scrollToNow(jump);
 }
@@ -1845,6 +1887,7 @@ function openSettings() {
   renderUpdate();
   $("#justify").checked = !!S.settings.justify;
   $("#hyphens").checked = !!S.settings.hyphens;
+  $("#words").checked = S.settings.words !== false;
   for (const r of document.querySelectorAll('input[name="theme"]')) r.checked = r.value === (S.settings.theme || "warm");
   for (const r of document.querySelectorAll('input[name="font"]')) r.checked = r.value === (S.settings.font || "serif");
   $("#problems").textContent = S.problems ? `${S.problems} problem${S.problems === 1 ? "" : "s"} logged since Readalong started.` : "No problems logged since Readalong started.";
@@ -1867,6 +1910,11 @@ for (const r of document.querySelectorAll('input[name="theme"]')) r.addEventList
 for (const r of document.querySelectorAll('input[name="font"]')) r.addEventListener("change", () => saveLook({ font: r.value }));
 $("#focus").addEventListener("change", (e) => saveLook({ focus: e.target.checked }));
 $("#justify").addEventListener("change", (e) => saveLook({ justify: e.target.checked }));
+$("#words").addEventListener("change", (e) => {
+  saveSetting({ words: e.target.checked });
+  S.settings.words = e.target.checked;
+  if (!e.target.checked) { S.words = null; markWord(null); } else if (S.cues.length) loadWords(S.ch);
+});
 $("#hyphens").addEventListener("change", (e) => saveLook({ hyphens: e.target.checked }));
 $("#covers").addEventListener("change", (e) => { saveLook({ covers: e.target.checked }); if (S.book) renderChapters(); renderLibrary(); });
 for (const [id, key] of [["#line-height", "line_height"], ["#para-space", "para_space"], ["#width", "width"]]) {
