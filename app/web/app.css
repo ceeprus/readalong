@@ -243,7 +243,9 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 ::highlight(mark) { background-color: var(--mark); }
 ::highlight(mark-note) { background-color: var(--mark-note); text-decoration: underline dotted var(--text-3); text-underline-offset: 4px; }
 .reader ::selection { background: var(--select); color: var(--now-ink); } /* warm, matching the palette, not the default blue */
-.cue.now { background: var(--accent-soft); color: var(--now-ink); box-shadow: inset 0 -2px 0 var(--accent); }
+/* The spoken line is marked by brightness alone: everything around it is dimmer. With dimming off, the accent colour marks it. */
+.cue.now { color: var(--now-ink); }
+.reader:not(.focus-mode) :is(.cue, .tr-sent).now { color: var(--accent); }
 @media (hover: hover) and (pointer: fine) {
   .cue:hover:not(.now) { background: var(--tint); }
 }
@@ -490,7 +492,7 @@ body:has(#player:not([hidden])) .toasts { right: 50%; translate: 50% 0; bottom: 
 
 /* translated sentences light up with the line being read */
 .tr-sent { border-radius: 4px; padding: 0.05em 0.1em; margin: 0 -0.1em; box-decoration-break: clone; -webkit-box-decoration-break: clone; cursor: pointer; transition: background-color 150ms ease; }
-.tr-sent.now { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); color: var(--tr); }
+.tr-sent.now { color: var(--tr); }
 .tr-replace .tr-sent.now { color: var(--now-ink); }
 /* "instead of the text": the translation reads like the book itself */
 .reader.tr-replace p.tr-hidden { display: none; }
