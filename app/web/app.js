@@ -552,7 +552,7 @@ async function loadChapter(i, t = 0, play = true) {
 
 async function loadText(i) {
   const reader = $("#reader");
-  S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null; S.words = null; markWord(null);
+  S.cues = []; S.spans = []; S.now = -1; S.follow = true; S.para = null; S.words = null; markWord(null); wordStatus("");
   $("#tr-pop").hidden = true; $("#ctx").hidden = true; // the text they pointed at is gone
   $("#follow").hidden = true;
   const bid = S.book.id;
@@ -616,22 +616,29 @@ function cueAt(t) {
 
 // ---------- the word being spoken ----------
 // The server lines the text up with the audio once per chapter (a few seconds); until then only the line lights up.
+// A long chapter comes in parts: words already matched light up while the rest is worked on.
 async function loadWords(i) {
+  wordStatus("");
   if (S.settings.words === false) return;
   const bid = S.book.id, gone = () => S.book?.id !== bid || S.ch !== i || S.settings.words === false;
   while (!gone()) { // can take a while when text is being made first
     let r;
-    try { r = await api(`/books/${bid}/words/${i}`); } catch { return; }
+    const have = S.words?.length || 0; // lines already timed never change: ask only for the new ones
+    try { r = await api(`/books/${bid}/words/${i}?from=${have}`); } catch { return wordStatus(""); }
     if (gone()) return;
-    if (r.words) {
-      S.words = r.words;
-      syncWord();
-      if (S.book.chapters[i + 1]?.has_text) api(`/books/${bid}/words/${i + 1}`).catch(() => {}); // ready for the next chapter
+    if (r.words?.length) { S.words = have ? S.words.slice(0, r.from).concat(r.words) : r.words; wordAt = ""; syncWord(); }
+    if (!r.pending) {
+      wordStatus("");
+      if (r.words && S.book.chapters[i + 1]?.has_text) api(`/books/${bid}/words/${i + 1}`).catch(() => {}); // ready for the next chapter
       return;
     }
-    if (!r.pending) return;
+    wordStatus(r.waiting ? "Word timing waits for the text to finish" : `Matching words to the audio · ${Math.floor((r.progress || 0) * 100)}%`);
     await new Promise((done) => setTimeout(done, 1500));
   }
+}
+function wordStatus(text) {
+  const n = $("#word-status");
+  if (n.textContent !== (text && " · " + text)) n.textContent = text && " · " + text;
 }
 let wordAt = "";
 function markWord(range) {
@@ -675,6 +682,7 @@ function syncText(jump = false) {
     S.para?.classList.remove("active");
     para?.classList.add("active");
     S.para = para;
+    markRead();
   }
   syncWord();
   syncTranslation();
@@ -692,6 +700,11 @@ function scrollToNow(instant) {
   if (!instant && Math.abs(b.top - r.top - r.height * 0.32) < r.height * 0.12) return;
   programmaticScroll = true;
   reader.scrollTo({ top: Math.max(0, target), behavior: instant || reduceMotion.matches ? "auto" : "smooth" });
+  // paragraphs off screen are not laid out (content-visibility), so a long jump lands near the line: settle it
+  if (instant) requestAnimationFrame(() => {
+    const off = span.getBoundingClientRect().top - reader.getBoundingClientRect().top - reader.clientHeight * 0.32;
+    if (Math.abs(off) > 4) reader.scrollTop += off;
+  });
   clearTimeout(scrollEndTimer);
   scrollEndTimer = setTimeout(() => { programmaticScroll = false; }, instant ? 50 : 700);
 }
@@ -730,16 +743,20 @@ document.addEventListener("visibilitychange", () => {
 });
 
 let seeking = false;
+let shownTime = "";
 function updateTime() {
   const d = audio.duration || 0, t = audio.currentTime || 0;
-  $("#t-now").textContent = fmt(t);
+  const now = fmt(t), key = `${now}|${d}|${seeking}|${$("#mini").hidden}`;
+  if (key === shownTime) return; // runs every frame; what it shows changes once a second
+  shownTime = key;
+  $("#t-now").textContent = now;
   $("#t-left").textContent = "-" + fmt(d - t);
   if (!seeking) {
     const v = d ? Math.round((t / d) * 1000) : 0;
     if (+$("#seek").value !== v) $("#seek").value = v;
     $("#seek").style.setProperty("--p", v / 10 + "%");
   }
-  $("#seek").setAttribute("aria-valuetext", `${fmt(t)} of ${fmt(d)}`);
+  $("#seek").setAttribute("aria-valuetext", `${now} of ${fmt(d)}`);
   if (!$("#mini").hidden) {
     const sub = `${prettyName(S.book.chapters[S.ch].name)} · ${fmt(d - t)} left`;
     if ($("#mini-sub").textContent !== sub) $("#mini-sub").textContent = sub;
@@ -1758,7 +1775,17 @@ function syncTranslation() {
   const sent = isTr ? [...tp.querySelectorAll(".tr-sent")].find((s) => +s.dataset.from <= n && n <= +s.dataset.to) || null : null;
   if (sent !== trNow) { trNow?.classList.remove("now"); sent?.classList.add("now"); trNow = sent; }
   const para = isTr ? tp : null;
-  if (para !== trPara) { trPara?.classList.remove("active"); para?.classList.add("active"); trPara = para; }
+  if (para !== trPara) { trPara?.classList.remove("active"); para?.classList.add("active"); trPara = para; markRead(); }
+}
+
+// Paragraphs before the one being read are "read" (darkest in focus mode). Done here once per paragraph:
+// the same rule as a CSS :has(~ p.active) made the browser recheck a whole 6-hour chapter on every change.
+function markRead() {
+  const kids = $("#reader").children;
+  let last = -1;
+  for (let k = 0; k < kids.length; k++) if (kids[k].classList.contains("active")) last = k;
+  for (let k = 0; k < kids.length; k++) kids[k].classList.toggle("read", k < last);
+  $("#reader").classList.toggle("following", last >= 0);
 }
 
 function clearChapterTranslation() {
@@ -1913,7 +1940,7 @@ $("#justify").addEventListener("change", (e) => saveLook({ justify: e.target.che
 $("#words").addEventListener("change", (e) => {
   saveSetting({ words: e.target.checked });
   S.settings.words = e.target.checked;
-  if (!e.target.checked) { S.words = null; markWord(null); } else if (S.cues.length) loadWords(S.ch);
+  if (!e.target.checked) { S.words = null; markWord(null); wordStatus(""); } else if (S.cues.length) loadWords(S.ch);
 });
 $("#hyphens").addEventListener("change", (e) => saveLook({ hyphens: e.target.checked }));
 $("#covers").addEventListener("change", (e) => { saveLook({ covers: e.target.checked }); if (S.book) renderChapters(); renderLibrary(); });
@@ -2047,13 +2074,18 @@ const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
 window.addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; dragDepth++; $("#drop").hidden = false; });
 window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; $("#drop").hidden = true; } });
 window.addEventListener("dragover", (e) => { if (hasFiles(e)) e.preventDefault(); });
+// Capture phase: the desktop app's own drop handler stops the event before it reaches window otherwise.
 window.addEventListener("drop", (e) => {
+  if (!hasFiles(e)) return; // text dragged inside the page
   e.preventDefault();
   dragDepth = 0; $("#drop").hidden = true;
-  if (!S.inApp) toast("Dropping folders works in the Readalong app. Here, paste the folder path instead.", "error");
-});
+  if (S.inApp) addingToast = toast("Adding…", "info", 0);
+  else toast("Dropping folders works in the Readalong app. Here, paste the folder path instead.", "error");
+}, true);
+let addingToast = null;
 window.onNativeDrop = async ({ added, errors }) => {
   dragDepth = 0; $("#drop").hidden = true;
+  addingToast?.remove(); addingToast = null;
   await loadLibrary();
   if (added.length) toast(added.length === 1 ? "Book added" : `${added.length} books added`);
   for (const er of errors) toast(er, "error", 7000);

@@ -1,6 +1,7 @@
 """Speech-to-subtitle engine."""
 import os
 import re
+import time
 import sys
 from pathlib import Path
 
@@ -172,16 +173,28 @@ def first_pass(model, samples, lang, max_words, watched, batch_size):
             size = size // 2 if size >= 4 else 0  # 16 -> 8 -> 4 -> 2 -> sequential
 
 
+PIECE = 300  # seconds worked on at once. Measured on a 41-min chapter: whole +1.45 GB, 30 min +0.94 GB, 5 min +0, same speed
+
+
+def cut_at_pause(speech, n):
+    """Where to end a piece of n samples: the middle of its last pause in the final fifth, so no sentence is split.
+    speech is [(start, end), ...] in samples. With no pause there, the whole piece."""
+    cuts = [(a[1] + b[0]) // 2 for a, b in zip(speech, speech[1:]) if (a[1] + b[0]) // 2 >= n * 0.8]
+    return cuts[-1] if cuts else n
+
+
 def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, should_stop=None,
-                    out=None, batch_size=BATCH_SIZE):
+                    out=None, batch_size=BATCH_SIZE, piece=PIECE):
     """Write the .srt for one audio file. on_progress(fraction) is called as text comes in.
 
-    Pass 1 transcribes the whole file. Whisper sometimes drops a sentence or two, so voice
-    detection then finds speech that no line covers, and up to two more passes transcribe
-    only those spots (the second without the style hint, which can itself cause a skip).
+    The audio is worked on in pieces of about `piece` seconds, cut in pauses. For each piece,
+    pass 1 transcribes it. Whisper sometimes drops a sentence or two, so voice detection then finds
+    speech that no line covers, and up to two more passes transcribe only those spots (the second
+    without the style hint, which can itself cause a skip).
     The .srt appears only when complete, so a crash or cancel never leaves a half file.
     """
-    from faster_whisper.audio import decode_audio
+    import av
+    import numpy as np
     from faster_whisper.vad import VadOptions, get_speech_timestamps
 
     path = Path(audio)
@@ -191,32 +204,42 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
     tmp = out.with_name(out.name + ".part")
     tmp.touch()  # a read-only folder fails here, before minutes of work
     tmp.unlink()
-    samples = decode_audio(str(path), sampling_rate=SR)
-    duration = len(samples) / SR or 1
+    with av.open(str(path), mode="r", metadata_errors="ignore") as c:
+        total = (c.duration or 0) / 1_000_000 or 1.0
 
-    def watched(segs, lo, span):
-        for seg in segs:
-            if stop():
-                raise Cancelled
-            yield seg
-            report(lo + span * min(seg.end / duration, 1.0))
+    cues, at, carry = [], 0, np.zeros(0, np.float32)
+    blocks = stream_audio(path, piece)
+    more = next(blocks, None)
+    while more is not None:
+        buf = np.concatenate([carry, more])
+        more = next(blocks, None)
+        speech = [(s["start"], s["end"]) for s in get_speech_timestamps(buf, VadOptions(min_silence_duration_ms=500))]
+        cut = cut_at_pause(speech, len(buf)) if more is not None else len(buf)
+        samples, off = buf[:cut], at / SR
 
-    cues, info = first_pass(model, samples, lang, max_words, watched, batch_size)
-    lang = lang or info.language
+        def watched(segs, lo, span, off=off):
+            for seg in segs:
+                if stop():
+                    raise Cancelled
+                yield seg
+                report(min((off + seg.end) / total, 1.0) * 0.98)
 
-    speech = [(s["start"] / SR, s["end"] / SR)
-              for s in get_speech_timestamps(samples, VadOptions(min_silence_duration_ms=500))]
-    for hint in (PROMPT, None):
-        gaps = speech_gaps(speech, cues)
-        if not gaps:
-            break
-        extra, _ = model.transcribe(samples, language=lang, word_timestamps=True,
-                                    clip_timestamps=merge_clips(gaps, duration),
-                                    condition_on_previous_text=False, hotwords=hint)
-        found = [c for c in lines(watched(extra, 0.95, 0), max_words)
-                 if any(a - 0.5 <= (c[0] + c[1]) / 2 <= b + 0.5 for a, b in gaps)]
-        if found:
-            cues = replace_span(cues, found)
+        found, info = first_pass(model, samples, lang, max_words, watched, batch_size)
+        lang = lang or info.language
+        spoken = [(a / SR, min(b, cut) / SR) for a, b in speech if a < cut]
+        for hint in (PROMPT, None):
+            gaps = speech_gaps(spoken, found)
+            if not gaps:
+                break
+            extra, _ = model.transcribe(samples, language=lang, word_timestamps=True,
+                                        clip_timestamps=merge_clips(gaps, len(samples) / SR),
+                                        condition_on_previous_text=False, hotwords=hint)
+            fill = [c for c in lines(watched(extra, 0, 0), max_words)
+                    if any(a - 0.5 <= (c[0] + c[1]) / 2 <= b + 0.5 for a, b in gaps)]
+            if fill:
+                found = replace_span(found, fill)
+        cues += [(t0 + off, t1 + off, text) for t0, t1, text in found]
+        carry, at = buf[cut:], at + cut
 
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -227,31 +250,69 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
         raise
     tmp.replace(out)
     report(1.0)
-    return info.duration
+    return total
 
 
-def align(model, samples, cues, lang):
+def stream_audio(path, block=600):
+    """16 kHz mono float32 in pieces of `block` seconds, so a 6-hour book never sits in memory whole (1.4 GB)."""
+    import av
+    import numpy as np
+    # shortcut: uses faster-whisper's private frame helpers; copy them here if an update renames them
+    from faster_whisper.audio import _group_frames, _ignore_invalid_frames, _resample_frames
+    resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=SR)
+    want, buf, have = block * SR, [], 0
+    with av.open(str(path), mode="r", metadata_errors="ignore") as c:
+        frames = _resample_frames(_group_frames(_ignore_invalid_frames(c.decode(audio=0)), 500000), resampler)
+        for frame in frames:
+            a = frame.to_ndarray().reshape(-1)
+            buf.append(a)
+            have += len(a)
+            if have >= want:
+                joined = np.concatenate(buf)
+                yield joined[:want].astype(np.float32) / 32768.0
+                buf, have = [joined[want:]], len(joined) - want
+    if have:
+        yield np.concatenate(buf).astype(np.float32) / 32768.0
+
+
+def align(model, blocks, cues, lang, on_part=None):
     """When each word is spoken: for every line, the start time of each of its words (split at spaces).
 
+    blocks is the audio from stream_audio. on_part(words so far, fraction done) is called now and then,
+    so the start of a long chapter follows words while the rest is still being worked out.
     The text is taken as it is, so this also works for books made earlier and lines corrected by hand.
     """
+    import numpy as np
     from faster_whisper.audio import pad_or_trim
     from faster_whisper.tokenizer import Tokenizer
     tok = Tokenizer(model.hf_tokenizer, model.model.is_multilingual, task="transcribe", language=lang)
-    out, i = [], 0
+    blocks = iter(blocks)
+    buf, b0 = np.zeros(0, np.float32), 0  # the audio held now, and the sample buf[0] is at
+    out, i, last = [], 0, time.time()
     while i < len(cues):
         j = i + 1  # as many whole lines as fit in one 30 s window; a short one at a time would lose context
         t0 = max(0.0, cues[i][0] - 0.3)
         while j < len(cues) and cues[j][1] - t0 < 28:
             j += 1
-        part = samples[int(t0 * SR):int(min(cues[j - 1][1] + 0.3, t0 + 30) * SR)]
-        feats = model.feature_extractor(part)
-        frames = feats.shape[-1]
-        enc = model.encode(pad_or_trim(feats))
-        tokens = tok.encode(" " + " ".join(c[2] for c in cues[i:j]))
-        found = model.find_alignment(tok, [tokens], enc, frames)[0] if len(tokens) < 440 else []
+        s0, s1 = int(t0 * SR), int(min(cues[j - 1][1] + 0.3, t0 + 30) * SR)
+        while b0 + len(buf) < s1 and (more := next(blocks, None)) is not None:
+            buf = np.concatenate([buf, more])
+        if s0 > b0:  # lines come in time order: what is behind is never needed again
+            drop = min(s0 - b0, len(buf))
+            buf, b0 = buf[drop:], b0 + drop
+        part = buf[max(0, s0 - b0):max(0, s1 - b0)]
+        found = []
+        if len(part):
+            feats = model.feature_extractor(part)
+            frames = feats.shape[-1]
+            enc = model.encode(pad_or_trim(feats))
+            tokens = tok.encode(" " + " ".join(c[2] for c in cues[i:j]))
+            found = model.find_alignment(tok, [tokens], enc, frames)[0] if len(tokens) < 440 else []
         out += word_starts(found, cues[i:j], t0)
         i = j
+        if on_part and time.time() - last > 2:
+            on_part(list(out), i / len(cues))
+            last = time.time()
     return out
 
 
@@ -306,3 +367,73 @@ def audio_files(folder):
         return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(p.relative_to(folder)))]
     folder = Path(folder)
     return sorted((f for f in folder.rglob("*") if f.is_file() and f.suffix.lower() in AUDIO_EXT), key=key)
+
+
+# ---------- the engine process (see server.Engine) ----------
+
+def work(box, op, args, send, stopped):
+    """One task for the speech engine. box keeps the model between tasks; send(...) reports progress."""
+    if op not in ("load", "transcribe", "align"):
+        raise ValueError(f"unknown task {op}")
+    if "model" not in box:
+        if op == "align" and (not has_gpu() or not model_is_downloaded()):
+            raise RuntimeError("needs an NVIDIA card and the speech model")
+        box["model"], box["device"] = load_model()
+    model = box["model"]
+    if op == "load":
+        return box["device"]
+    if op == "transcribe":
+        path, lang, out = args
+        return transcribe_file(model, Path(path), lang, on_progress=send, should_stop=stopped, out=out)
+    if op == "align":
+        path, srt, lang = args
+        cues = parse_srt(Path(srt).read_text(encoding="utf-8", errors="replace"))
+        lang = lang or model.detect_language(next(stream_audio(path, 30)))[0]
+        return align(model, stream_audio(path), cues, lang, on_part=send)
+    raise ValueError(op)
+
+
+def engine_main():
+    """Runs in its own process: reads (op, args) from stdin, answers on stdout, ends at None or EOF."""
+    import ctypes
+    import msvcrt
+    import pickle
+    import traceback
+    from ctypes import wintypes
+    out = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)  # libraries that print (download bars) must not break the messages
+    inp, stop = sys.stdin.buffer, [False]
+    # No reader thread: on Windows a thread waiting on a pipe blocks every other check of that pipe,
+    # which froze model loading. A peek sees a Stop without waiting.
+    peek = ctypes.WinDLL("kernel32").PeekNamedPipe
+    peek.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    handle, ready = msvcrt.get_osfhandle(inp.fileno()), wintypes.DWORD()
+
+    def stopped():
+        while not stop[0] and peek(handle, None, 0, None, ctypes.byref(ready), None) and ready.value:
+            stop[0] = pickle.load(inp) == "stop"
+        return stop[0]
+
+    def send(*m):
+        try:
+            data = pickle.dumps(m)
+        except Exception:  # an error that can't travel
+            data = pickle.dumps(("err", RuntimeError(str(m[1])), m[2] if len(m) > 2 else ""))
+        out.write(data)
+        out.flush()
+
+    box = {}
+    while True:
+        try:
+            task = pickle.load(inp)
+        except Exception:  # the app closed
+            return
+        if task is None:
+            return
+        if task == "stop":  # meant for the last task, which ended first
+            continue
+        stop[0] = False
+        try:
+            send("ok", work(box, *task, lambda *v: send("msg", v), stopped))
+        except BaseException as e:
+            send("err", e, traceback.format_exc())

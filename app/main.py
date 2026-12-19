@@ -87,9 +87,36 @@ def single_instance():
     global _mutex  # kept alive for the life of the process
     _mutex = k32.CreateMutexW(None, False, "Local\\ReadalongApp")
     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
-        ctypes.windll.user32.MessageBoxW(None, "Readalong is already open.", "Readalong", 0x40)
+        show_open_window()
         return False
     return True
+
+
+def show_open_window():
+    """Bring the Readalong window that is already open to the front, quietly."""
+    from ctypes import wintypes
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.OpenProcess.restype = wintypes.HANDLE
+    found = []
+
+    def check(hwnd, _):
+        title = ctypes.create_unicode_buffer(64)
+        u32.GetWindowTextW(hwnd, title, 64)
+        if title.value != "Readalong" or not u32.IsWindowVisible(hwnd):
+            return True
+        pid, name, size = wintypes.DWORD(), ctypes.create_unicode_buffer(260), wintypes.DWORD(260)
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if h and k32.QueryFullProcessImageNameW(h, 0, name, ctypes.byref(size)) and name.value.lower().endswith(("python.exe", "pythonw.exe")):
+            found.append(hwnd)  # ours, not an Explorer window on a folder called Readalong
+        k32.CloseHandle(h)
+        return not found
+
+    u32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(check), 0)
+    if found:
+        if u32.IsIconic(found[0]):
+            u32.ShowWindow(found[0], 9)  # SW_RESTORE
+        u32.SetForegroundWindow(found[0])
 
 
 def set_icon(window):
@@ -113,17 +140,22 @@ def bind(window):
 
     def on_drop(event):
         added, errors = [], []
-        for f in event.get("dataTransfer", {}).get("files", []):
-            path = f.get("pywebviewFullPath")
-            if not path:
-                continue
-            book, err = server.add_book(path)
-            if book:
-                added.append(book["id"])
-            else:
-                errors.append(f"{Path(path).name}: {err}")
-        payload = json.dumps({"added": added, "errors": errors})
-        window.evaluate_js(f"window.onNativeDrop && window.onNativeDrop({payload})")
+        try:
+            for f in event.get("dataTransfer", {}).get("files", []):
+                path = f.get("pywebviewFullPath")
+                if not path:
+                    continue
+                book, err = server.add_book(path)
+                if book:
+                    added.append(book["id"])
+                else:
+                    errors.append(f"{Path(path).name}: {err}")
+        except Exception:
+            server.log("drop: " + traceback.format_exc())
+            errors.append("Couldn't add that. Settings > Problems has the details.")
+        finally:  # the page waits for this answer to finish the drop
+            payload = json.dumps({"added": added, "errors": errors})
+            window.evaluate_js(f"window.onNativeDrop && window.onNativeDrop({payload})")
 
     window.dom.document.events.dragover += DOMEventHandler(lambda e: None, True, True)
     window.dom.document.events.drop += DOMEventHandler(on_drop, True, True)

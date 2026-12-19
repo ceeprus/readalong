@@ -230,10 +230,13 @@ input[type="text"]:focus, select:focus { outline: 2px solid var(--accent); outli
 .reader.focus-mode p {
   --next: color-mix(in srgb, var(--ink, var(--text)) var(--next-mix, 57%), var(--bg)); --later: color-mix(in srgb, var(--ink, var(--text)) var(--later-mix, 44%), var(--bg)); --read-past: color-mix(in srgb, var(--ink, var(--text)) 25%, var(--bg));
 }
-.reader.focus-mode:has(p.active) p.active :is(.cue, .tr-sent):not(.now) { color: var(--next); }
-.reader.focus-mode:has(p.active) p:not(.active) :is(.cue, .tr-sent) { color: var(--later); }
-.reader.focus-mode:has(p.active) :is(p.active .cue.past, p:not(.active):has(~ p.active) :is(.cue, .tr-sent)) { color: var(--read-past); }
-.reader-wrap:has(#follow:not([hidden])) .reader.focus-mode :is(p.active .cue.past, p:not(.active):has(~ p.active) :is(.cue, .tr-sent)) { color: var(--later); }
+/* .following and p.read are set by markRead() in app.js: :has() over every paragraph was too slow for long chapters */
+.reader.focus-mode.following p.active :is(.cue, .tr-sent):not(.now) { color: var(--next); }
+.reader.focus-mode.following p:not(.active) :is(.cue, .tr-sent) { color: var(--later); }
+.reader.focus-mode.following :is(p.active .cue.past, p.read :is(.cue, .tr-sent)) { color: var(--read-past); }
+.reader-wrap:has(#follow:not([hidden])) .reader.focus-mode :is(p.active .cue.past, p.read :is(.cue, .tr-sent)) { color: var(--later); }
+/* off-screen paragraphs skip layout and paint: a 6-hour chapter is thousands of them */
+.reader p { content-visibility: auto; contain-intrinsic-size: auto 8em; }
 /* Like a native app: controls are not selectable, the reading text and form fields are. */
 /* Nothing is selectable by default: buttons, labels, menus and dialogs (which open in the browser's top layer
    and would not inherit a rule on body) behave like a native app. Only these can be selected: */

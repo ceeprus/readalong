@@ -1,13 +1,14 @@
 """Local HTTP backend for the Readalong window. Listens on 127.0.0.1 only, with a per-run token."""
-import gc
 import hashlib
 import json
 import re
 import math
 import mimetypes
 import os
+import pickle
 import secrets
 import shutil
+import sys
 import threading
 import time
 import traceback
@@ -170,22 +171,31 @@ def find_book(bid):
     bottle.abort(404, "Book not found")
 
 
+def home(book):
+    """(folder, title): a book is a folder of audio files, or one file (a single .m4b) in its folder."""
+    p = Path(book["path"])
+    return (p.parent, p.stem) if p.is_file() else (p, p.name)
+
+
 def chapters(book):
-    folder = Path(book["path"])
-    return tr.audio_files(folder) if folder.is_dir() else []
+    p = Path(book["path"])
+    if p.is_file():
+        return [p]
+    return tr.audio_files(p) if p.is_dir() else []
 
 
 def add_book(path):
-    """Add a folder (or the folder of a file) to the library. Returns (book, error)."""
+    """Add a folder, or one audio file as a book of its own, to the library. Returns (book, error)."""
     raw = str(path or "").strip().strip('"').strip()
     if not raw:
         return None, "That folder doesn't exist."  # Path("") would mean the current folder
     p = Path(raw)
-    if p.is_file():
-        p = p.parent
-    if not p.is_dir():
+    if p.is_file():  # its own book: taking the whole folder could mean scanning a full Downloads drive
+        if p.suffix.lower() not in tr.AUDIO_EXT:
+            return None, "That isn't an audio file (looked for MP3, M4A, M4B, AAC, FLAC, OGG, OPUS, WAV)."
+    elif not p.is_dir():
         return None, "That folder doesn't exist."
-    if not tr.audio_files(p):
+    elif not tr.audio_files(p):
         return None, "No audio files in that folder (looked for MP3, M4A, M4B, AAC, FLAC, OGG, OPUS, WAV)."
     bid = book_id(p)
     with lock:
@@ -275,8 +285,7 @@ def own_cover(bid):
 
 
 def book_info(book):
-    folder = Path(book["path"])
-    files = chapters(book)
+    (folder, name), files = home(book), chapters(book)
     labels = chapter_labels(names(files, folder))
     srt = tr.srt_paths(files)
     chs = []
@@ -285,7 +294,7 @@ def book_info(book):
         chs.append({"i": i, "name": labels[i], "file": str(f.relative_to(folder)), "has_text": srt[f].exists(),
                     "size": pr["size"], "dur": pr["dur"], "cover": pr["cover"], "tag": clean_tag(pr["tag"])})
     covers = {c["cover"] for c in chs if c["cover"]}
-    return {"id": book["id"], "title": folder.name.replace("_", " ").strip() or folder.name, "path": book["path"], "exists": folder.is_dir(),
+    return {"id": book["id"], "title": name.replace("_", " ").strip() or name, "path": book["path"], "exists": Path(book["path"]).exists(),
             "chapters": chs, "with_text": sum(c["has_text"] for c in chs),
             "position": state["positions"].get(book["id"]),
             "size": sum(c["size"] for c in chs), "dur": sum(c["dur"] for c in chs),
@@ -295,6 +304,69 @@ def book_info(book):
             "cover": next((c["i"] for c in chs if c["cover"]), None), "chapter_covers": len(covers) > 1,
             # the user's own picture wins over both; the number changes with the file, so the page never shows an old one
             "own_cover": own_cover(book["id"])}
+
+
+# ---------- the speech engine ----------
+
+class Engine:
+    """The speech model runs in a process of its own, started for work and closed when the work is done.
+    Once used, the GPU libraries keep ~0.6 GB of memory and loading the model peaks at 1.8 GB;
+    only ending the process gives that back."""
+
+    inline = False  # tests: run tasks in this process, so fakes in transcribe apply
+
+    def __init__(self):
+        self.proc, self.box, self.lock = None, {}, threading.RLock()
+
+    def run(self, op, *args, on_msg=None, stop=None):
+        on_msg, stop = on_msg or (lambda *a: None), stop or (lambda: False)
+        with self.lock:
+            if self.inline:
+                return tr.work(self.box, op, args, on_msg, stop)
+            if self.proc is None or self.proc.poll() is not None:
+                import subprocess
+                self.proc = subprocess.Popen(
+                    [sys.executable, "-c", "import transcribe; transcribe.engine_main()"], cwd=str(Path(tr.__file__).parent),
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=0x08000000)  # CREATE_NO_WINDOW
+            stopping = False
+            try:
+                self.send((op, args))
+                while True:
+                    kind, *val = pickle.load(self.proc.stdout)
+                    if kind == "ok":
+                        return val[0]
+                    if kind == "err":
+                        if not isinstance(val[0], tr.Cancelled):
+                            log("engine: " + val[1], problem=False)
+                        raise val[0]
+                    on_msg(*val[0])
+                    if not stopping and stop():
+                        self.send("stop")
+                        stopping = True
+            except (EOFError, OSError, pickle.UnpicklingError):
+                self.close()
+                raise RuntimeError("The speech engine stopped unexpectedly. The computer may be out of memory.")
+
+    def send(self, msg):
+        pickle.dump(msg, self.proc.stdin)
+        self.proc.stdin.flush()
+
+    def close(self):
+        with self.lock:
+            self.box.clear()
+            if self.proc is None:
+                return
+            try:
+                self.send(None)
+                self.proc.wait(10)
+            except Exception:
+                self.proc.kill()
+            self.proc.stdin.close()
+            self.proc.stdout.close()
+            self.proc = None
+
+
+engine = Engine()
 
 
 # ---------- transcription jobs ----------
@@ -346,10 +418,9 @@ class Jobs:
                 if not self.queue:
                     if self.status.get("state") != "error":
                         self.status = {"state": "idle"}
-                    self.model = None  # gives about 2 GB of graphics memory back to games and other apps
-                    gc.collect()
+                    self.model = None
                     self.thread = None  # decided under the lock, so enqueue never misses a wakeup
-                    return
+                    break
                 bid = self.queue.pop(0)
                 self.stop.clear()  # a Stop meant for the previous book must not cancel this one
                 self.status = {"state": "loading", "book_id": bid}
@@ -362,18 +433,19 @@ class Jobs:
                 log(traceback.format_exc())
                 self.set(state="error", message=friendly_error(e), book_id=bid)
             bump()
+        engine.close()  # graphics memory back to games, the engine's memory back to Windows (outside the lock: takes a moment)
 
     def do_book(self, bid):
         book = next((b for b in state["books"] if b["id"] == bid), None)
         if not book:
             return
         files = chapters(book)
-        label = dict(zip(files, chapter_labels(names(files, Path(book["path"])))))
+        folder, title = home(book)
+        label = dict(zip(files, chapter_labels(names(files, folder))))
         srt = tr.srt_paths(files)
         todo = [f for f in files if not srt[f].exists()]
         if not todo:
             return
-        title = Path(book["path"]).name
         sizes = [f.stat().st_size or 1 for f in todo]
         total = sum(sizes)
         base = {"book_id": bid, "book_title": title, "total": len(todo), "done": 0,
@@ -383,7 +455,8 @@ class Jobs:
             downloading = not tr.model_is_downloaded()
             with lock:
                 self.status = {**base, "state": "downloading" if downloading else "loading"}
-            self.model, self.device = tr.load_model()
+            self.device = engine.run("load")
+            self.model = engine
         if self.stop.is_set():
             raise tr.Cancelled
 
@@ -407,8 +480,7 @@ class Jobs:
                 self.status = {**base, **keep, "state": "running", "device": self.device, "done": n,
                                "chapter": label[f], "fraction": 0.0}
             try:
-                tr.transcribe_file(self.model, f, state["settings"].get("lang") or None,
-                                   on_progress=progress, should_stop=self.stop.is_set, out=srt[f])
+                engine.run("transcribe", f, state["settings"].get("lang") or None, srt[f], on_msg=progress, stop=self.stop.is_set)
             except tr.Cancelled:
                 raise
             except Exception as e:  # one unreadable chapter must not block the rest of the book
@@ -718,10 +790,32 @@ def pauses_for(f):
             return json.loads(cache.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass  # not made yet
-        from faster_whisper.audio import decode_audio
+        from collections import deque
+        from concurrent.futures import ThreadPoolExecutor
         from faster_whisper.vad import VadOptions, get_speech_timestamps
-        audio = decode_audio(str(f), sampling_rate=16000)
-        speech = get_speech_timestamps(audio, VadOptions(min_silence_duration_ms=150, speech_pad_ms=60))
+        opts = VadOptions(min_silence_duration_ms=150, speech_pad_ms=60)
+        speech, at, ahead = [], 0, deque()
+
+        def take():
+            nonlocal at
+            size, job = ahead.popleft()
+            for n, sp in enumerate(job.result()):
+                a, b = sp["start"] + at, sp["end"] + at
+                if n == 0 and speech and speech[-1]["end"] >= at - 1600 and a <= at + 16000:  # detection restarts slowly after a cut
+                    speech[-1]["end"] = b  # speech running over the cut between two pieces is one stretch
+                else:
+                    speech.append({"start": a, "end": b})
+            at += size
+
+        # 2-minute pieces, 4 at a time: voice detection uses one core per piece (48 s -> ~15 s for 6 hours),
+        # and only a few pieces are held, where the whole 6-hour book would take 1.4 GB
+        with ThreadPoolExecutor(4) as pool:
+            for block in tr.stream_audio(f, 120):
+                ahead.append((len(block), pool.submit(get_speech_timestamps, block, opts)))
+                if len(ahead) >= 6:
+                    take()
+            while ahead:
+                take()
         gaps = [[round(a["end"] / 16000, 3), round(b["start"] / 16000, 3)] for a, b in zip(speech, speech[1:])]
         if speech and speech[0]["start"] > 4800:  # silence before the first word
             gaps.insert(0, [0.0, round(speech[0]["start"] / 16000, 3)])
@@ -746,9 +840,10 @@ class Aligner:
 
     def __init__(self):
         self.queue, self.thread, self.failed, self.busy = [], None, {}, None
+        self.part = {}  # key -> (words so far, fraction done) while a chapter is worked on
 
     def ask(self, key, f, srt):
-        """False when it can't be done, else True: it is on its way."""
+        """False when it can't be done, else (words so far, fraction done, waiting for text first)."""
         with lock:
             if time.time() - self.failed.get(key, 0) < self.RETRY:
                 return False
@@ -757,10 +852,10 @@ class Aligner:
             if self.thread is None:
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
-            return True
+            words, frac = self.part.get(key, (None, 0.0))
+            return words, frac, jobs.thread is not None
 
     def run(self):
-        model = None
         while True:
             with lock:
                 if not self.queue:
@@ -770,18 +865,12 @@ class Aligner:
                 self.busy = key  # so nobody asks for it twice meanwhile
             try:
                 while jobs.thread is not None:  # making text comes first, and needs the graphics memory
-                    model = None
-                    gc.collect()
                     time.sleep(1)
-                if model is None:
-                    if not tr.has_gpu() or not tr.model_is_downloaded():
-                        raise RuntimeError("needs an NVIDIA card and the speech model")
-                    model, _ = tr.load_model()
-                from faster_whisper.audio import decode_audio
-                samples = decode_audio(str(f), sampling_rate=tr.SR)
-                cues = tr.parse_srt(srt.read_text(encoding="utf-8", errors="replace"))
-                lang = state["settings"].get("lang") or model.detect_language(samples)[0]
-                words = tr.align(model, samples, cues, lang)
+
+                def part(words, frac, key=key):
+                    with lock:
+                        self.part[key] = (words, frac)
+                words = engine.run("align", f, srt, state["settings"].get("lang") or None, on_msg=part)
                 WORDS_DIR.mkdir(parents=True, exist_ok=True)
                 (WORDS_DIR / f"{key}.json").write_text(json.dumps(words), encoding="utf-8")
             except Exception as e:  # the line still lights up as a whole
@@ -790,8 +879,8 @@ class Aligner:
                     self.failed[key] = time.time()
             with lock:
                 self.busy = None
-        del model
-        gc.collect()  # gives the graphics memory back
+                self.part.pop(key, None)
+        engine.close()  # gives the graphics memory back
 
 
 aligner = Aligner()
@@ -804,10 +893,16 @@ def get_words(bid, i):
         return {"words": None}
     a, b = f.stat(), srt.stat()
     key = hashlib.sha1(f"{f}|{a.st_size}|{int(a.st_mtime)}|{b.st_size}|{b.st_mtime_ns}".encode()).hexdigest()[:20]
+    start = max(0, int(bottle.request.query.get("from") or 0))  # the page already has the lines before this
     try:
-        return {"words": json.loads((WORDS_DIR / f"{key}.json").read_text(encoding="utf-8"))}
+        words = json.loads((WORDS_DIR / f"{key}.json").read_text(encoding="utf-8"))
+        return {"words": words[start:], "from": start}
     except (OSError, ValueError):
-        return {"words": None, "pending": aligner.ask(key, f, srt)}
+        going = aligner.ask(key, f, srt)
+        if not going:
+            return {"words": None, "pending": False}
+        words, frac, waiting = going
+        return {"words": words and words[start:], "from": start, "pending": True, "progress": round(frac, 3), "waiting": waiting}
 
 
 @app.post("/api/stats")
@@ -1136,7 +1231,11 @@ def _add_response(path):
 def reveal():
     with lock:
         folder = find_book(body().get("book_id", ""))["path"]
-    os.startfile(folder)
+    if Path(folder).is_file():  # startfile would play it: show it in its folder instead
+        import subprocess
+        subprocess.Popen(["explorer", "/select,", folder])
+    else:
+        os.startfile(folder)
     return {"ok": True}
 
 
