@@ -480,7 +480,13 @@ class Jobs:
                 self.status = {**base, **keep, "state": "running", "device": self.device, "done": n,
                                "chapter": label[f], "fraction": 0.0}
             try:
-                engine.run("transcribe", f, state["settings"].get("lang") or None, srt[f], on_msg=progress, stop=self.stop.is_set)
+                words = engine.run("transcribe", f, state["settings"].get("lang") or None, srt[f], on_msg=progress, stop=self.stop.is_set)
+                if words:  # timed while transcribing, so the chapter needs no separate word-timing pass
+                    try:
+                        WORDS_DIR.mkdir(parents=True, exist_ok=True)
+                        (WORDS_DIR / f"{words_key(f, srt[f])}.json").write_text(json.dumps(words), encoding="utf-8")
+                    except OSError as e:  # the text is saved; word timing is then worked out when the chapter opens
+                        log(f"word timing for {f.name}: {e!r}", problem=False)
             except tr.Cancelled:
                 raise
             except Exception as e:  # one unreadable chapter must not block the rest of the book
@@ -886,13 +892,17 @@ class Aligner:
 aligner = Aligner()
 
 
+def words_key(f, srt):
+    a, b = f.stat(), srt.stat()  # the text changing (corrected by hand) makes new timing
+    return hashlib.sha1(f"{f}|{a.st_size}|{int(a.st_mtime)}|{b.st_size}|{b.st_mtime_ns}".encode()).hexdigest()[:20]
+
+
 @app.get("/api/books/<bid>/words/<i:int>")
 def get_words(bid, i):
     f, srt = chapter_file(bid, i), subtitle_file(bid, i)
     if not srt.exists():
         return {"words": None}
-    a, b = f.stat(), srt.stat()
-    key = hashlib.sha1(f"{f}|{a.st_size}|{int(a.st_mtime)}|{b.st_size}|{b.st_mtime_ns}".encode()).hexdigest()[:20]
+    key = words_key(f, srt)
     start = max(0, int(bottle.request.query.get("from") or 0))  # the page already has the lines before this
     try:
         words = json.loads((WORDS_DIR / f"{key}.json").read_text(encoding="utf-8"))

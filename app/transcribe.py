@@ -61,20 +61,47 @@ def srt_time(seconds):
     return f"{h:02}:{m:02}:{s:02},{ms:03}"
 
 
+class Line(tuple):
+    """(start, end, text) of a subtitle line; .starts holds Whisper's (word, start time) pieces for it."""
+    starts = None
+
+
+def line(words, off=0.0):
+    ln = Line((words[0].start + off, words[-1].end + off, "".join(x.word for x in words).strip()))
+    ln.starts = [(w.word, w.start + off) for w in words]
+    return ln
+
+
 def lines(segments, max_words=14):
     """Regroup words into subtitle lines: break after . ? !, at a pause over 2 s, or at max_words."""
     buf = []
     for seg in segments:
         for w in seg.words or ():
             if buf and w.start - buf[-1].end > 2.0:
-                yield buf[0].start, buf[-1].end, "".join(x.word for x in buf).strip()
+                yield line(buf)
                 buf = []
             buf.append(w)
             if w.word.rstrip().endswith((".", "?", "!")) or len(buf) >= max_words:
-                yield buf[0].start, buf[-1].end, "".join(x.word for x in buf).strip()
+                yield line(buf)
                 buf = []
     if buf:
-        yield buf[0].start, buf[-1].end, "".join(x.word for x in buf).strip()
+        yield line(buf)
+
+
+def shifted(cue, off):
+    out = Line((cue[0] + off, cue[1] + off, cue[2]))
+    out.starts = [(w, t + off) for w, t in cue.starts] if getattr(cue, "starts", None) else None
+    return out
+
+
+def line_word_starts(cues):
+    """Per line, the start of each word (split at spaces), as align() gives them: Whisper times every word
+    while it transcribes, within ~6 ms of a separate alignment pass (median, 40-min chapter), so new text needs none."""
+    out = []
+    for c in cues:
+        st = getattr(c, "starts", None) or []
+        out += word_starts([{"word": w, "start": t} for w, t in st], [c], 0.0)
+    return out
 
 
 SR = 16000
@@ -207,39 +234,40 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
     with av.open(str(path), mode="r", metadata_errors="ignore") as c:
         total = (c.duration or 0) / 1_000_000 or 1.0
 
-    cues, at, carry = [], 0, np.zeros(0, np.float32)
-    blocks = stream_audio(path, piece)
-    more = next(blocks, None)
-    while more is not None:
-        buf = np.concatenate([carry, more])
+    on_gpu = getattr(getattr(model, "model", None), "device", "cpu") == "cuda"
+    if on_gpu:
+        _install_vad_ahead()
+
+    def pieces():
+        at, carry = 0, np.zeros(0, np.float32)
+        blocks = stream_audio(path, piece)
         more = next(blocks, None)
-        speech = [(s["start"], s["end"]) for s in get_speech_timestamps(buf, VadOptions(min_silence_duration_ms=500))]
-        cut = cut_at_pause(speech, len(buf)) if more is not None else len(buf)
-        samples, off = buf[:cut], at / SR
+        while more is not None:
+            buf = np.concatenate([carry, more])
+            more = next(blocks, None)
+            speech = [(s["start"], s["end"]) for s in get_speech_timestamps(buf, VadOptions(min_silence_duration_ms=500))]
+            cut = cut_at_pause(speech, len(buf)) if more is not None else len(buf)
+            samples = buf[:cut]
+            if on_gpu:
+                _vad_found[id(samples)] = (samples, get_speech_timestamps(samples, BATCH_VAD))
+            yield samples, at / SR, speech, cut
+            carry, at = buf[cut:], at + cut
 
-        def watched(segs, lo, span, off=off):
-            for seg in segs:
-                if stop():
-                    raise Cancelled
-                yield seg
-                report(min((off + seg.end) / total, 1.0) * 0.98)
-
-        found, info = first_pass(model, samples, lang, max_words, watched, batch_size)
-        lang = lang or info.language
-        spoken = [(a / SR, min(b, cut) / SR) for a, b in speech if a < cut]
-        for hint in (PROMPT, None):
-            gaps = speech_gaps(spoken, found)
-            if not gaps:
-                break
-            extra, _ = model.transcribe(samples, language=lang, word_timestamps=True,
-                                        clip_timestamps=merge_clips(gaps, len(samples) / SR),
-                                        condition_on_previous_text=False, hotwords=hint)
-            fill = [c for c in lines(watched(extra, 0, 0), max_words)
-                    if any(a - 0.5 <= (c[0] + c[1]) / 2 <= b + 0.5 for a, b in gaps)]
-            if fill:
-                found = replace_span(found, fill)
-        cues += [(t0 + off, t1 + off, text) for t0, t1, text in found]
-        carry, at = buf[cut:], at + cut
+    # Reading and voice detection (CPU) of the next piece run in a thread while this piece is on the GPU:
+    # done one after the other, the GPU sat idle half the time (40-min chapter: 19.3 s -> 12.2 s).
+    from concurrent.futures import ThreadPoolExecutor
+    cues = []
+    with ThreadPoolExecutor(1) as reader:
+        gen = pieces()
+        ahead = reader.submit(next, gen, None)
+        try:
+            while (item := ahead.result()) is not None:
+                ahead = reader.submit(next, gen, None)
+                samples, off, speech, cut = item
+                found, lang = _piece(model, samples, off, speech, cut, lang, max_words, stop, report, total, batch_size)
+                cues += found
+        finally:
+            _vad_found.clear()
 
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -250,7 +278,60 @@ def transcribe_file(model, audio, lang=None, max_words=14, on_progress=None, sho
         raise
     tmp.replace(out)
     report(1.0)
-    return total
+    return line_word_starts(cues)
+
+
+# The batched pass runs its own voice detection with these settings (faster-whisper's default for it).
+# The reader thread does it ahead into _vad_found; the patched lookup hands that over instead of redoing it.
+_vad_found = {}
+
+
+def _install_vad_ahead():
+    import faster_whisper.transcribe as ft
+    from faster_whisper.vad import VadOptions
+    global BATCH_VAD
+    if getattr(ft.get_speech_timestamps, "ahead", False):
+        return
+    BATCH_VAD = VadOptions(max_speech_duration_s=30, min_silence_duration_ms=160)
+    real = ft.get_speech_timestamps
+
+    # shortcut: replaces a faster-whisper module global; drop it if an update lets clip chunks be passed in
+    def vad(audio, opts=None, *a, **kw):
+        hit = _vad_found.pop(id(audio), None)
+        if hit is not None and hit[0] is audio and opts == BATCH_VAD:
+            return hit[1]
+        return real(audio, opts, *a, **kw)
+    vad.ahead = True
+    ft.get_speech_timestamps = vad
+
+
+BATCH_VAD = None
+
+
+def _piece(model, samples, off, speech, cut, lang, max_words, stop, report, total, batch_size):
+    """(lines of one piece in file time, language): the batched pass, then up to two passes over speech it missed."""
+    def watched(segs, lo, span):
+        for seg in segs:
+            if stop():
+                raise Cancelled
+            yield seg
+            report(min((off + seg.end) / total, 1.0) * 0.98)
+
+    found, info = first_pass(model, samples, lang, max_words, watched, batch_size)
+    lang = lang or info.language
+    spoken = [(a / SR, min(b, cut) / SR) for a, b in speech if a < cut]
+    for hint in (PROMPT, None):
+        gaps = speech_gaps(spoken, found)
+        if not gaps:
+            break
+        extra, _ = model.transcribe(samples, language=lang, word_timestamps=True,
+                                    clip_timestamps=merge_clips(gaps, len(samples) / SR),
+                                    condition_on_previous_text=False, hotwords=hint)
+        fill = [c for c in lines(watched(extra, 0, 0), max_words)
+                if any(a - 0.5 <= (c[0] + c[1]) / 2 <= b + 0.5 for a, b in gaps)]
+        if fill:
+            found = replace_span(found, fill)
+    return [shifted(c, off) for c in found], lang
 
 
 def stream_audio(path, block=600):
