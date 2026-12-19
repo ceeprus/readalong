@@ -250,21 +250,24 @@ def align(model, samples, cues, lang):
         enc = model.encode(pad_or_trim(feats))
         tokens = tok.encode(" " + " ".join(c[2] for c in cues[i:j]))
         found = model.find_alignment(tok, [tokens], enc, frames)[0] if len(tokens) < 440 else []
-        # the model's pieces do not always end where a word ends: match them up by counting letters
-        at, starts = 0, []
-        for w in found:
-            for ch in w["word"]:
-                if not ch.isspace():
-                    starts.append(round(t0 + float(w["start"]), 2))
-                    at += 1
-        pos = 0
-        for s, e, text in cues[i:j]:
-            row = []
-            for word in text.split():
-                row.append(min(max(starts[pos], s), e) if pos < len(starts) else None)
-                pos += len(word)
-            out.append(row if None not in row else [])  # no timing for this line: it lights up as a whole
+        out += word_starts(found, cues[i:j], t0)
         i = j
+    return out
+
+
+def word_starts(found, cues, t0):
+    """Spread the model's timed pieces over the words of the lines (split at spaces).
+
+    The pieces do not always end where a word ends ("don" + "'t"), so they are matched by counting letters.
+    """
+    starts = [round(t0 + float(w["start"]), 2) for w in found for ch in w["word"] if not ch.isspace()]
+    out, pos = [], 0
+    for s, e, text in cues:
+        row = []
+        for word in text.split():
+            row.append(min(max(starts[pos], s), e) if pos < len(starts) else None)
+            pos += len(word)
+        out.append(row if None not in row else [])  # no timing for this line: it lights up as a whole
     return out
 
 

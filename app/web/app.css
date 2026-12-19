@@ -474,7 +474,7 @@ body:has(#player:not([hidden])) .toasts { right: 50%; translate: 50% 0; bottom: 
 #settings.side .settings-grid { grid-template-columns: minmax(0, 1fr); }
 #settings.side .set-col { display: flex; grid-column: auto; }
 #settings.side .preview { display: none; }
-@media (min-width: 900px) { body:has(#settings.side[open]) #player { margin-right: 360px; } }
+@media (min-width: 1100px) { body:has(#settings.side[open]) #player { margin-right: 360px; } } /* narrower: it floats over the book, so the text keeps a usable width */
 @media (max-width: 980px) {
   .settings-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .set-col:last-child { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }

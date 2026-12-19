@@ -619,7 +619,7 @@ function cueAt(t) {
 async function loadWords(i) {
   if (S.settings.words === false) return;
   const bid = S.book.id, gone = () => S.book?.id !== bid || S.ch !== i || S.settings.words === false;
-  for (let k = 0; k < 400 && !gone(); k++) {
+  while (!gone()) { // can take a while when text is being made first
     let r;
     try { r = await api(`/books/${bid}/words/${i}`); } catch { return; }
     if (gone()) return;
@@ -640,7 +640,8 @@ function markWord(range) {
 }
 function syncWord() {
   const row = S.words?.[S.now], text = S.spans[S.now]?.firstChild;
-  if (!row?.length || !text) { if (wordAt) markWord(null); return; }
+  // a long line read as one "word" has no spaces to split at (Japanese, Chinese): the line alone is marked
+  if (!row?.length || !text || (row.length === 1 && text.length > 12)) { if (wordAt) markWord(null); return; }
   const t = audio.currentTime + 0.03;
   let k = 0;
   while (k + 1 < row.length && row[k + 1] <= t) k++;

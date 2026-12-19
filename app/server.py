@@ -742,16 +742,18 @@ WORDS_DIR = DATA / "words"
 class Aligner:
     """Works out when each word is spoken, for text that already exists. About 8 s a chapter on the GPU."""
 
+    RETRY = 60  # a full graphics card (a game) passes; try such a chapter again after a minute
+
     def __init__(self):
-        self.queue, self.thread, self.failed = [], None, set()
+        self.queue, self.thread, self.failed, self.busy = [], None, {}, None
 
     def ask(self, key, f, srt):
         """False when it can't be done, else True: it is on its way."""
         with lock:
-            if key in self.failed:
+            if time.time() - self.failed.get(key, 0) < self.RETRY:
                 return False
-            if all(k != key for k, *_ in self.queue):
-                self.queue.append((key, f, srt))
+            if key != self.busy:  # newest first: the chapter you just opened, not the ones you skipped past
+                self.queue = [q for q in self.queue if q[0] != key] + [(key, f, srt)]
             if self.thread is None:
                 self.thread = threading.Thread(target=self.run, daemon=True)
                 self.thread.start()
@@ -764,9 +766,12 @@ class Aligner:
                 if not self.queue:
                     self.thread = None
                     break
-                key, f, srt = self.queue[0]  # stays listed while it is worked on, so nobody asks twice
+                key, f, srt = self.queue.pop()
+                self.busy = key  # so nobody asks for it twice meanwhile
             try:
-                while jobs.thread is not None:  # making text comes first
+                while jobs.thread is not None:  # making text comes first, and needs the graphics memory
+                    model = None
+                    gc.collect()
                     time.sleep(1)
                 if model is None:
                     if not tr.has_gpu() or not tr.model_is_downloaded():
@@ -782,9 +787,9 @@ class Aligner:
             except Exception as e:  # the line still lights up as a whole
                 log(f"word timing for {f.name}: {e!r}", problem=False)
                 with lock:
-                    self.failed.add(key)
+                    self.failed[key] = time.time()
             with lock:
-                self.queue.pop(0)
+                self.busy = None
         del model
         gc.collect()  # gives the graphics memory back
 
