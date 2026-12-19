@@ -1784,7 +1784,7 @@ function markRead() {
   const kids = $("#reader").children;
   let last = -1;
   for (let k = 0; k < kids.length; k++) if (kids[k].classList.contains("active")) last = k;
-  for (let k = 0; k < kids.length; k++) kids[k].classList.toggle("read", k < last);
+  for (let k = 0; k < kids.length; k++) kids[k].classList.toggle("read", k < last && !kids[k].classList.contains("active")); // with a translation, the text above it is active too
   $("#reader").classList.toggle("following", last >= 0);
 }
 
