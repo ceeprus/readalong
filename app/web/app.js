@@ -459,7 +459,7 @@ async function openBook(id, startCh, startTime) {
   $("#book-title").textContent = S.book.title;
   showTab("chapters", false, false);
   S.trChapter = false; clearChapterTranslation(); $("#tr-chapter").setAttribute("aria-pressed", "false");
-  $("#search-input").value = ""; $("#search-list").replaceChildren();
+  $("#search-input").value = ""; $("#search-list").replaceChildren(); $("#search-count").textContent = "";
   renderChapters();
   showView("player");
   if (isNarrow()) setChaptersOpen(false);
@@ -1609,21 +1609,25 @@ async function runSearch() {
   const q = $("#search-input").value.trim();
   const list = $("#search-list");
   const seq = ++searchSeq;
+  $("#search-count").textContent = "";
   if (q.length < 2) return list.replaceChildren(...(q ? [emptyItem("Type at least 2 letters.")] : []));
-  list.replaceChildren(el("li", { class: "side-empty", role: "status" }, "Searching…"));
+  $("#search-count").textContent = "Searching…";
+  list.replaceChildren();
   try {
     const r = await api(`/books/${S.book.id}/search?q=${encodeURIComponent(q)}`);
     if (seq !== searchSeq) return;
+    $("#search-count").textContent = "";
     if (!r.results.length) return list.replaceChildren(emptyItem(`Nothing found for “${q}”.`));
     const low = q.toLowerCase();
     const times = (n, one) => `${n.toLocaleString("en")} ${one}${n === 1 ? "" : "s"}`;
     const count = `Found ${times(r.total, "time")} in ${times(r.chapters, "chapter")}` + (r.results.length === 300 ? ", first 300 shown" : "");
-    list.replaceChildren(el("li", { class: "side-count", role: "status" }, count), ...r.results.map((x) => {
+    $("#search-count").textContent = count;
+    list.replaceChildren(...r.results.map((x) => {
       const at = x.t.toLowerCase().indexOf(low);
       const body = at < 0 ? x.t : [x.t.slice(0, at), el("mark", {}, x.t.slice(at, at + q.length)), x.t.slice(at + q.length)];
       return sideItem(`${chapterName(x.ch)} · ${fmt(x.s)}`, body, () => goTo(x.ch, x.s));
     }));
-  } catch (e) { if (seq === searchSeq) list.replaceChildren(emptyItem(e.message)); }
+  } catch (e) { if (seq === searchSeq) { $("#search-count").textContent = ""; list.replaceChildren(emptyItem(e.message)); } }
 }
 $("#search-form").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
 $("#search-input").addEventListener("input", () => { clearTimeout(runSearch.t); runSearch.t = setTimeout(runSearch, 300); });
@@ -1639,8 +1643,11 @@ function setSide(px, save = true) {
 }
 setSide(+localStorage.getItem("side") || SIDE.normal, false);
 const grip = $("#resizer");
-grip.addEventListener("pointerdown", (e) => { e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add("on"); });
-grip.addEventListener("pointermove", (e) => { if (grip.hasPointerCapture(e.pointerId)) setSide(e.clientX - $("#chapters").getBoundingClientRect().left, false); });
+grip.addEventListener("pointerdown", (e) => {
+  e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add("on");
+  grip.dx = e.clientX - $("#chapters").getBoundingClientRect().right; // grabbed off the line: the panel must not jump
+});
+grip.addEventListener("pointermove", (e) => { if (grip.hasPointerCapture(e.pointerId)) setSide(e.clientX - grip.dx - $("#chapters").getBoundingClientRect().left, false); });
 grip.addEventListener("lostpointercapture", () => { grip.classList.remove("on"); setSide($("#chapters").offsetWidth); });
 grip.addEventListener("dblclick", () => setSide(SIDE.normal));
 grip.addEventListener("keydown", (e) => {
@@ -1869,7 +1876,7 @@ async function openStats() {
     const v = days[key(d)] || 0;
     return el("div", { class: "stat-col" + (v ? "" : " zero"), title: `${d.toLocaleDateString()}: ${fmtLength(v)}` },
       el("i", { style: `--h:${(v / max) * 100}%` }), el("span", {}, d.toLocaleDateString(undefined, { weekday: "narrow" })));
-  }));
+  }), ...(last.some((d) => days[key(d)]) ? [] : [el("p", { class: "stat-empty" }, "Nothing listened to in the last 14 days")]));
   const speed = S.settings.speed || 1;
   $("#stat-books").replaceChildren(...(S.lib || []).filter((b) => b.dur).map((b) => {
     const p = bookProgress(b);
@@ -2064,7 +2071,10 @@ function wantTip(target, wait) {
   tipTimer = setTimeout(showTip, Date.now() - tipGone < 300 ? 0 : wait, n); // moving along a row shows the next one at once
 }
 document.addEventListener("pointerover", (e) => { if (e.pointerType === "mouse") wantTip(e.target, 450); });
-document.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) wantTip(e.target, 450); else hideTip(); });
+let tabbed = false; // a tooltip on focus the app moved itself would cover what it just opened
+document.addEventListener("keydown", (e) => { tabbed = e.key === "Tab"; }, true);
+document.addEventListener("pointerdown", () => { tabbed = false; }, true);
+document.addEventListener("focusin", (e) => { if (tabbed && e.target.matches(":focus-visible")) wantTip(e.target, 450); else hideTip(); });
 for (const ev of ["pointerdown", "keydown", "wheel", "focusout"]) document.addEventListener(ev, hideTip, { capture: true, passive: true });
 document.documentElement.addEventListener("pointerleave", hideTip);
 

@@ -120,12 +120,13 @@
       <div id="pane-notes" role="tabpanel" aria-labelledby="tab-notes" hidden><ul id="notes-list" class="side-list"></ul></div>
       <div id="pane-search" role="tabpanel" aria-labelledby="tab-search" hidden>
         <form id="search-form" class="search-form" role="search"><label for="search-input">Search this book</label><input id="search-input" type="search" placeholder="A word or phrase" autocomplete="off" spellcheck="false"></form>
+        <p id="search-count" class="side-count" role="status"></p>
         <ul id="search-list" class="side-list"></ul>
       </div>
     </nav>
     <div id="resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Width of the side panel" aria-valuemin="220" aria-valuemax="600" tabindex="0"></div>
     <div class="reader-wrap">
-      <article id="reader" class="reader" tabindex="-1" aria-live="off"></article>
+      <article id="reader" class="reader" tabindex="0" aria-label="Book text" aria-live="off"></article>
       <div class="tr-pop" id="tr-pop" role="dialog" aria-label="Translation" hidden>
         <button class="btn icon ghost tr-close" id="tr-close" aria-label="Close translation" title="Close (Esc)"><svg><use href="#i-x"/></svg></button>
         <p class="tr-src" id="tr-src"></p>
