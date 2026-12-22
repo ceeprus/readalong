@@ -10,7 +10,7 @@ You can highlight, bookmark and add notes, skip the pauses between sentences, or
 
 | Search the whole book | Read a translation next to it |
 |---|---|
-| ![Searching for a word finds it 68 times in 14 chapters](docs/img/search.png) | ![A Turkish translation under each paragraph](docs/img/translation.png) |
+| ![Searching for a word finds it 69 times in 14 chapters](docs/img/search.png) | ![A Turkish translation under each paragraph](docs/img/translation.png) |
 
 ## Install
 
